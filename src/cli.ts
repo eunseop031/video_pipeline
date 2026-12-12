@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -17,6 +18,7 @@ import { initMeta, META_FILE, readMeta, writeMeta } from './meta.js';
 import { synthesizeScenes } from './narrate.js';
 import { GeminiTts } from './tts/gemini.js';
 import type { TtsEngine } from './tts/types.js';
+import { deleteVideo, spawnYutu, uploadInputOf, uploadVideo, type YutuRunner } from './youtube.js';
 
 export interface CliDeps {
   makeGenerator(cfg: PipelineConfig): VideoGenerator;
@@ -28,6 +30,8 @@ export interface CliDeps {
   cwd(): string;
   /** 화면에 표시하지 않고 비밀 값을 입력받는다 */
   readSecret(prompt: string): Promise<string>;
+  runYutu: YutuRunner;
+  home(): string;
 }
 
 const defaultDeps: CliDeps = {
@@ -39,6 +43,8 @@ const defaultDeps: CliDeps = {
   probeTool,
   cwd: () => process.cwd(),
   readSecret,
+  runYutu: spawnYutu,
+  home: () => homedir(),
 };
 
 export const USAGE = `사용법: pipeline <명령> [옵션]
@@ -51,6 +57,8 @@ export const USAGE = `사용법: pipeline <명령> [옵션]
   generate --job <dir> [--allow-over-cap]  클립 생성 (실패 시 중단, 재시도 없음)
   assemble --job <dir>                     이어붙이기·오디오 합성·자막 번인 → video.mp4
   produce --job <dir> [--allow-over-cap]   narrate → generate → assemble (끝난 단계는 건너뜀)
+  upload --job <dir>                       video.mp4 비공개 업로드(AI 생성 표시) → meta.json 기록
+  upload-test --file <mp4>                 설정 확인용: 비공개 테스트 업로드 후 바로 삭제
   record-upload --job <dir> --video-id <id> --synthetic <true|false>`;
 
 const CONFIG_KEYS = new Set([
@@ -100,6 +108,7 @@ async function run(argv: string[], d: CliDeps): Promise<unknown> {
       'allow-over-cap': { type: 'boolean' },
       'video-id': { type: 'string' },
       synthetic: { type: 'string' },
+      file: { type: 'string' },
     },
   });
   const cwd = d.cwd();
@@ -194,6 +203,41 @@ async function run(argv: string[], d: CliDeps): Promise<unknown> {
         }
         return { status: m.status, video: join(jobDir, 'video.mp4'), actualCostUsd: m.actualCostUsd };
       });
+    }
+
+    case 'upload': {
+      const jobDir = jobDirOf(values.job, cwd);
+      return withJobLock(jobDir, async () => {
+        const m = readMeta(jobDir);
+        if (m.status === 'uploaded' && m.youtube) {
+          throw new SpecError(`이미 업로드된 작업입니다: ${m.youtube.url} (중복 업로드하지 않습니다)`, m.youtube);
+        }
+        if (m.status !== 'assembled') throw new SpecError(`영상이 아직 완성되지 않았습니다 (상태: ${m.status}). produce를 먼저 실행하세요.`);
+        const video = join(jobDir, 'video.mp4');
+        if (!existsSync(video)) throw new SpecError(`video.mp4가 없습니다: ${video}`);
+        const r = await uploadVideo(uploadInputOf(m.spec, video), d.runYutu, d.home());
+        const url = `https://youtube.com/shorts/${r.videoId}`;
+        m.youtube = {
+          videoId: r.videoId, url, privacy: 'private',
+          containsSyntheticMedia: r.containsSyntheticMedia,
+          uploadedAt: d.now().toISOString(),
+        };
+        m.status = 'uploaded';
+        writeMeta(jobDir, m);
+        return { url, videoId: r.videoId, privacy: r.privacy, containsSyntheticMedia: r.containsSyntheticMedia };
+      });
+    }
+
+    case 'upload-test': {
+      if (!values.file) throw new SpecError('--file <테스트 영상>이 필요합니다.');
+      const file = isAbsolute(values.file) ? values.file : resolve(cwd, values.file);
+      if (!existsSync(file)) throw new SpecError(`파일이 없습니다: ${file}`);
+      const r = await uploadVideo(
+        { file, title: 'video-pipeline 설정 테스트', description: 'video-pipeline 설정 테스트 (곧 삭제됩니다)', tags: ['test'] },
+        d.runYutu, d.home(),
+      );
+      await deleteVideo(r.videoId, d.runYutu, d.home());
+      return { ...r, deleted: true };
     }
 
     case 'record-upload': {

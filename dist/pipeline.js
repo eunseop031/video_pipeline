@@ -1133,8 +1133,8 @@ var require_common2 = __commonJS({
         }
         return debug;
       }
-      function extend(namespace, delimiter) {
-        const newDebug = createDebug(this.namespace + (typeof delimiter === "undefined" ? ":" : delimiter) + namespace);
+      function extend(namespace, delimiter2) {
+        const newDebug = createDebug(this.namespace + (typeof delimiter2 === "undefined" ? ":" : delimiter2) + namespace);
         newDebug.log = this.log;
         return newDebug;
       }
@@ -22511,8 +22511,9 @@ var require_websocket_server = __commonJS({
 });
 
 // src/cli.ts
-import { existsSync as existsSync7, readFileSync as readFileSync4 } from "node:fs";
-import { isAbsolute, join as join9, resolve } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync4 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { isAbsolute as isAbsolute2, join as join10, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -22572,6 +22573,9 @@ var NarrationTooLongError = class extends PipelineError {
 };
 var JobLockedError = class extends PipelineError {
   exitCode = 6;
+};
+var UploadError = class extends PipelineError {
+  exitCode = 7;
 };
 
 // src/config.ts
@@ -22812,12 +22816,15 @@ function yutuDir() {
 function probeTool(cmd) {
   const args = cmd === "yutu" ? ["version"] : ["-version"];
   return new Promise((resolve2) => {
-    const p = spawn(cmd, args, { windowsHide: true });
+    const p = process.platform === "win32" ? spawn(`${cmd} ${args.join(" ")}`, { windowsHide: true, shell: true }) : spawn(cmd, args, { windowsHide: true });
     let out = "";
     p.stdout.on("data", (d) => out += d);
     p.stderr.on("data", (d) => out += d);
     p.on("error", () => resolve2(null));
-    p.on("close", () => resolve2(out.trim().split(/\r?\n/)[0] || `${cmd} (\uBC84\uC804 \uBBF8\uD655\uC778)`));
+    p.on(
+      "close",
+      (code) => resolve2(code === 0 ? out.trim().split(/\r?\n/)[0] || `${cmd} (\uBC84\uC804 \uBBF8\uD655\uC778)` : null)
+    );
   });
 }
 async function doctor(probe2 = probeTool) {
@@ -32588,7 +32595,7 @@ function encodeChars(v, charEncoding, reservedEscapes = queryReservedEscapes) {
       return v;
   }
 }
-function formEncoder(sep) {
+function formEncoder(sep2) {
   return (key, value, options) => {
     let out = "";
     const pairs = (options === null || options === void 0 ? void 0 : options.explode) ? explode(key, value) : [[key, value]];
@@ -32599,7 +32606,7 @@ function formEncoder(sep) {
       return encodeChars(v, options === null || options === void 0 ? void 0 : options.charEncoding);
     };
     const encodeValue = (v) => encodeString(serializeValue(v));
-    const encodedSep = encodeString(sep);
+    const encodedSep = encodeString(sep2);
     pairs.forEach(([pk, pv]) => {
       var _a2, _b;
       let tmp = "";
@@ -44212,11 +44219,11 @@ var ApiClient = class {
           while (true) {
             delimiterIndex = -1;
             delimiterLength = 0;
-            for (const delimiter of delimiters) {
-              const index = buffer.indexOf(delimiter);
+            for (const delimiter2 of delimiters) {
+              const index = buffer.indexOf(delimiter2);
               if (index !== -1 && (delimiterIndex === -1 || index < delimiterIndex)) {
                 delimiterIndex = index;
-                delimiterLength = delimiter.length;
+                delimiterLength = delimiter2.length;
               }
             }
             if (delimiterIndex === -1) {
@@ -51025,6 +51032,121 @@ var GeminiTts = class {
   }
 };
 
+// src/youtube.ts
+import { spawn as spawn3 } from "node:child_process";
+import { existsSync as existsSync7 } from "node:fs";
+import { homedir as homedir3 } from "node:os";
+import { delimiter, dirname, isAbsolute, join as join9, relative, sep } from "node:path";
+var CATEGORY_SCIENCE_TECH = "28";
+function uploadInputOf(spec, file) {
+  return {
+    file,
+    title: spec.title,
+    description: `${spec.description}
+
+${spec.hashtags.join(" ")}`,
+    tags: spec.hashtags.map((h2) => h2.replace(/^#/, ""))
+  };
+}
+function homeRelative(file, home = homedir3()) {
+  const rel = relative(home, file);
+  if (!rel || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
+    throw new ConfigError(`\uC5C5\uB85C\uB4DC\uD560 \uD30C\uC77C\uC740 \uD648 \uD3F4\uB354(${home}) \uC544\uB798 \uC788\uC5B4\uC57C \uD569\uB2C8\uB2E4: ${file}`);
+  }
+  return rel.split(sep).join("/");
+}
+function cleanTag(t2) {
+  return t2.replace(/[,"]/g, " ").trim();
+}
+function insertArgs(input, relFile) {
+  const tags = input.tags.map(cleanTag).filter(Boolean);
+  if (tags.length === 0) throw new ConfigError("\uD0DC\uADF8\uAC00 \uBE44\uC5B4 \uC788\uC2B5\uB2C8\uB2E4 (\uBE44\uC6B0\uBA74 yutu \uAE30\uBCF8 \uD0DC\uADF8\uAC00 \uBD99\uC2B5\uB2C8\uB2E4).");
+  return [
+    "video",
+    "insert",
+    `--file=${relFile}`,
+    `--title=${input.title}`,
+    `--description=${input.description}`,
+    `--tags=${tags.join(",")}`,
+    `--categoryId=${CATEGORY_SCIENCE_TECH}`,
+    "--privacy=private",
+    "--containsSyntheticMedia=true",
+    "--forKids=false",
+    "--language=ko",
+    "--notifySubscribers=false",
+    "--output=json",
+    "--yes"
+  ];
+}
+function yutuEnv(home = homedir3(), dir = yutuDir()) {
+  return {
+    ...process.env,
+    YUTU_ROOT: home,
+    YUTU_CREDENTIAL: join9(dir, "client_secret.json"),
+    YUTU_CACHE_TOKEN: join9(dir, "youtube.token.json")
+  };
+}
+function parseJsonObject(stdout) {
+  const start = stdout.indexOf("{");
+  const end = stdout.lastIndexOf("}");
+  if (start < 0 || end < start) return null;
+  try {
+    return JSON.parse(stdout.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+}
+function failMessage(r2) {
+  return (r2.stderr || r2.stdout).trim().split(/\r?\n/).slice(0, 5).join("\n") || `\uC885\uB8CC \uCF54\uB4DC ${r2.code}`;
+}
+async function uploadVideo(input, run3, home = homedir3()) {
+  const rel = homeRelative(input.file, home);
+  const r2 = await run3(insertArgs(input, rel), { cwd: home, env: yutuEnv(home) });
+  if (r2.code !== 0) throw new UploadError(`\uC5C5\uB85C\uB4DC \uC2E4\uD328: ${failMessage(r2)}`, { code: r2.code });
+  const obj = parseJsonObject(r2.stdout);
+  const id = obj?.id;
+  if (typeof id !== "string" || !/^[\w-]+$/.test(id)) {
+    throw new UploadError("\uC5C5\uB85C\uB4DC \uC751\uB2F5\uC5D0\uC11C \uC601\uC0C1 ID\uB97C \uCC3E\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. YouTube Studio\uC5D0\uC11C \uC5C5\uB85C\uB4DC \uC5EC\uBD80\uB97C \uD655\uC778\uD558\uC138\uC694.", {
+      stdout: r2.stdout.slice(0, 500)
+    });
+  }
+  const status = obj?.status ?? {};
+  return { videoId: id, privacy: status.privacyStatus ?? "unknown", containsSyntheticMedia: status.containsSyntheticMedia === true };
+}
+async function deleteVideo(videoId, run3, home = homedir3()) {
+  if (!/^[\w-]+$/.test(videoId)) throw new ConfigError(`\uC798\uBABB\uB41C \uC601\uC0C1 ID: ${videoId}`);
+  const r2 = await run3(["video", "delete", `--ids=${videoId}`, "--yes"], { cwd: home, env: yutuEnv(home) });
+  if (r2.code !== 0) throw new UploadError(`\uC601\uC0C1 \uC0AD\uC81C \uC2E4\uD328 (${videoId}): ${failMessage(r2)}`, { code: r2.code, videoId });
+}
+function resolveYutu(env2 = process.env, platform = process.platform) {
+  if (platform !== "win32") return ["yutu"];
+  const dirs = (env2.PATH ?? env2.Path ?? "").split(delimiter).filter(Boolean);
+  for (const d of dirs) {
+    const exe = join9(d, "yutu.exe");
+    if (existsSync7(exe)) return [exe];
+    if (existsSync7(join9(d, "yutu.cmd"))) {
+      const js = join9(d, "node_modules", "@eat-pray-ai", "yutu", "bin", "yutu");
+      if (existsSync7(js)) return [process.execPath, js];
+    }
+  }
+  return null;
+}
+var spawnYutu = (args, { cwd, env: env2 }) => new Promise((resolve2, reject) => {
+  const cmd = resolveYutu(env2);
+  if (!cmd) {
+    reject(new ConfigError("yutu \uC2E4\uD589 \uD30C\uC77C\uC744 \uCC3E\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. /video-setup\uC73C\uB85C \uC124\uCE58\uB97C \uD655\uC778\uD558\uC138\uC694."));
+    return;
+  }
+  const [bin, ...pre] = cmd;
+  const p = spawn3(bin, [...pre, ...args], { cwd, env: env2, windowsHide: true });
+  let stdout = "";
+  let stderr = "";
+  p.stdout.on("data", (d) => stdout += d);
+  p.stderr.on("data", (d) => stderr += d);
+  p.on("error", (e2) => reject(new ConfigError(`yutu \uC2E4\uD589 \uC2E4\uD328: ${e2.message} (\uC124\uCE58\xB7PATH \uD655\uC778, ${dirname(bin)})`)));
+  p.on("close", (code) => resolve2({ code: code ?? 1, stdout, stderr }));
+});
+
 // src/cli.ts
 var defaultDeps = {
   makeGenerator: (cfg) => new GeminiOmniGenerator(cfg.geminiApiKey, cfg.videoModel),
@@ -51034,7 +51156,9 @@ var defaultDeps = {
   stderr: (s2) => process.stderr.write(s2 + "\n"),
   probeTool,
   cwd: () => process.cwd(),
-  readSecret
+  readSecret,
+  runYutu: spawnYutu,
+  home: () => homedir4()
 };
 var USAGE = `\uC0AC\uC6A9\uBC95: pipeline <\uBA85\uB839> [\uC635\uC158]
   doctor                                   \uD658\uACBD \uC810\uAC80 (node, ffmpeg, ffprobe, yutu, \uC124\uC815)
@@ -51046,6 +51170,8 @@ var USAGE = `\uC0AC\uC6A9\uBC95: pipeline <\uBA85\uB839> [\uC635\uC158]
   generate --job <dir> [--allow-over-cap]  \uD074\uB9BD \uC0DD\uC131 (\uC2E4\uD328 \uC2DC \uC911\uB2E8, \uC7AC\uC2DC\uB3C4 \uC5C6\uC74C)
   assemble --job <dir>                     \uC774\uC5B4\uBD99\uC774\uAE30\xB7\uC624\uB514\uC624 \uD569\uC131\xB7\uC790\uB9C9 \uBC88\uC778 \u2192 video.mp4
   produce --job <dir> [--allow-over-cap]   narrate \u2192 generate \u2192 assemble (\uB05D\uB09C \uB2E8\uACC4\uB294 \uAC74\uB108\uB700)
+  upload --job <dir>                       video.mp4 \uBE44\uACF5\uAC1C \uC5C5\uB85C\uB4DC(AI \uC0DD\uC131 \uD45C\uC2DC) \u2192 meta.json \uAE30\uB85D
+  upload-test --file <mp4>                 \uC124\uC815 \uD655\uC778\uC6A9: \uBE44\uACF5\uAC1C \uD14C\uC2A4\uD2B8 \uC5C5\uB85C\uB4DC \uD6C4 \uBC14\uB85C \uC0AD\uC81C
   record-upload --job <dir> --video-id <id> --synthetic <true|false>`;
 var CONFIG_KEYS = /* @__PURE__ */ new Set([
   "videoModel",
@@ -51060,13 +51186,13 @@ var CONFIG_KEYS = /* @__PURE__ */ new Set([
 var NUMBER_KEYS = /* @__PURE__ */ new Set(["costCapUsd", "pricing.videoUsdPerSecond", "pricing.ttsUsdPerScene"]);
 function jobDirOf(job, cwd) {
   if (!job) throw new SpecError("--job <\uC791\uC5C5 \uD3F4\uB354>\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.");
-  const dir = isAbsolute(job) ? job : resolve(cwd, job);
-  if (!existsSync7(join9(dir, META_FILE))) throw new SpecError(`\uC791\uC5C5 \uD3F4\uB354\uC5D0 ${META_FILE}\uC774 \uC5C6\uC2B5\uB2C8\uB2E4: ${dir}`);
+  const dir = isAbsolute2(job) ? job : resolve(cwd, job);
+  if (!existsSync8(join10(dir, META_FILE))) throw new SpecError(`\uC791\uC5C5 \uD3F4\uB354\uC5D0 ${META_FILE}\uC774 \uC5C6\uC2B5\uB2C8\uB2E4: ${dir}`);
   return dir;
 }
 function readSpecFile(file, cwd) {
   if (!file) throw new SpecError("--spec <job.json>\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.");
-  const path2 = isAbsolute(file) ? file : resolve(cwd, file);
+  const path2 = isAbsolute2(file) ? file : resolve(cwd, file);
   let text;
   try {
     text = readFileSync4(path2, "utf8").replace(/^﻿/, "");
@@ -51081,7 +51207,7 @@ function readSpecFile(file, cwd) {
 }
 function existingClipCount(jobDir) {
   const m2 = readMeta(jobDir);
-  return m2.clips.filter((c) => existsSync7(join9(jobDir, c.file))).length;
+  return m2.clips.filter((c) => existsSync8(join10(jobDir, c.file))).length;
 }
 async function run2(argv, d) {
   const [cmd, ...rest] = argv;
@@ -51095,7 +51221,8 @@ async function run2(argv, d) {
       job: { type: "string" },
       "allow-over-cap": { type: "boolean" },
       "video-id": { type: "string" },
-      synthetic: { type: "string" }
+      synthetic: { type: "string" },
+      file: { type: "string" }
     }
   });
   const cwd = d.cwd();
@@ -51165,7 +51292,7 @@ ${USAGE}`);
       return withJobLock(jobDir, async () => {
         const cfg = loadConfig();
         const m2 = await assemble(jobDir, { font: cfg.subtitleFont });
-        return { status: m2.status, video: join9(jobDir, "video.mp4") };
+        return { status: m2.status, video: join10(jobDir, "video.mp4") };
       });
     }
     case "produce": {
@@ -51180,8 +51307,44 @@ ${USAGE}`);
           await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
           m2 = await assemble(jobDir, { font: cfg.subtitleFont });
         }
-        return { status: m2.status, video: join9(jobDir, "video.mp4"), actualCostUsd: m2.actualCostUsd };
+        return { status: m2.status, video: join10(jobDir, "video.mp4"), actualCostUsd: m2.actualCostUsd };
       });
+    }
+    case "upload": {
+      const jobDir = jobDirOf(values.job, cwd);
+      return withJobLock(jobDir, async () => {
+        const m2 = readMeta(jobDir);
+        if (m2.status === "uploaded" && m2.youtube) {
+          throw new SpecError(`\uC774\uBBF8 \uC5C5\uB85C\uB4DC\uB41C \uC791\uC5C5\uC785\uB2C8\uB2E4: ${m2.youtube.url} (\uC911\uBCF5 \uC5C5\uB85C\uB4DC\uD558\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4)`, m2.youtube);
+        }
+        if (m2.status !== "assembled") throw new SpecError(`\uC601\uC0C1\uC774 \uC544\uC9C1 \uC644\uC131\uB418\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4 (\uC0C1\uD0DC: ${m2.status}). produce\uB97C \uBA3C\uC800 \uC2E4\uD589\uD558\uC138\uC694.`);
+        const video = join10(jobDir, "video.mp4");
+        if (!existsSync8(video)) throw new SpecError(`video.mp4\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4: ${video}`);
+        const r2 = await uploadVideo(uploadInputOf(m2.spec, video), d.runYutu, d.home());
+        const url = `https://youtube.com/shorts/${r2.videoId}`;
+        m2.youtube = {
+          videoId: r2.videoId,
+          url,
+          privacy: "private",
+          containsSyntheticMedia: r2.containsSyntheticMedia,
+          uploadedAt: d.now().toISOString()
+        };
+        m2.status = "uploaded";
+        writeMeta(jobDir, m2);
+        return { url, videoId: r2.videoId, privacy: r2.privacy, containsSyntheticMedia: r2.containsSyntheticMedia };
+      });
+    }
+    case "upload-test": {
+      if (!values.file) throw new SpecError("--file <\uD14C\uC2A4\uD2B8 \uC601\uC0C1>\uC774 \uD544\uC694\uD569\uB2C8\uB2E4.");
+      const file = isAbsolute2(values.file) ? values.file : resolve(cwd, values.file);
+      if (!existsSync8(file)) throw new SpecError(`\uD30C\uC77C\uC774 \uC5C6\uC2B5\uB2C8\uB2E4: ${file}`);
+      const r2 = await uploadVideo(
+        { file, title: "video-pipeline \uC124\uC815 \uD14C\uC2A4\uD2B8", description: "video-pipeline \uC124\uC815 \uD14C\uC2A4\uD2B8 (\uACE7 \uC0AD\uC81C\uB429\uB2C8\uB2E4)", tags: ["test"] },
+        d.runYutu,
+        d.home()
+      );
+      await deleteVideo(r2.videoId, d.runYutu, d.home());
+      return { ...r2, deleted: true };
     }
     case "record-upload": {
       const jobDir = jobDirOf(values.job, cwd);
