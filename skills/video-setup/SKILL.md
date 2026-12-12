@@ -77,19 +77,18 @@ yutu는 파일 접근을 현재 폴더(`YUTU_ROOT`) 안으로 제한하므로 **
 
 ## 7. 테스트 업로드 (영상 생성 비용 없음)
 
-1. ffmpeg로 5초짜리 더미 영상을 만든다.
+1. ffmpeg로 5초짜리 더미 영상을 만든다. **홈 폴더 아래**(임시·작업 폴더 등)에 만들어야 한다(yutu 파일 접근 제한).
    ```
    ffmpeg -y -f lavfi -i testsrc2=size=720x1280:rate=30:duration=5 -f lavfi -i anullsrc=r=48000:cl=stereo -t 5 -c:v libx264 -pix_fmt yuv420p -c:a aac <임시폴더>/setup-test.mp4
    ```
-2. yutu MCP `video-insert`로 업로드한다.
-   - `file`: 위 파일 절대 경로
-   - `title`: `"video-pipeline 설정 테스트"`
-   - `tags`: `["test"]`
-   - `category_id`: `"28"`
-   - `privacy`: `"private"`
-   - `contains_synthetic_media`: `true`
-3. 영상 ID를 받으면 성공이다. 사용자에게 알리고 yutu MCP `video-delete`(`ids: [영상 ID]`)로 바로 삭제한다. 삭제 전에 "테스트 영상을 지운다"고 한 줄 알린다.
-4. 실패하면 메시지별로 대응한다.
+2. 사용자에게 "비공개 테스트 영상을 올렸다가 바로 지운다"고 한 줄 알리고 실행한다.
+   ```
+   node "<CLI>" upload-test --file <임시폴더>/setup-test.mp4
+   ```
+   yutu CLI로 비공개·AI 생성 표시 업로드를 하고 같은 영상을 바로 삭제한다. yutu MCP의 `video-insert`/`video-delete`는 쓰지 않는다(확인 요청을 Claude Code가 거부해서 실패한다).
+3. `{ videoId, privacy: "private", containsSyntheticMedia: true, deleted: true }`가 나오면 성공이다. 더미 파일을 지운다.
+   - 종료 코드 7이고 `details.videoId`가 있으면 업로드는 됐지만 삭제가 실패한 것이다. 그 ID를 알려주고 YouTube Studio에서 직접 지우라고 안내한다.
+4. 실패하면(종료 코드 7) 메시지별로 대응한다.
    - 401/403: 6단계 다시. 테스트 사용자 등록을 확인한다.
    - `quotaExceeded`: 하루 할당량을 다 쓴 상태이므로 내일 다시 시도한다.
    - API not enabled: 5-2단계를 확인한다.

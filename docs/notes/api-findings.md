@@ -74,3 +74,10 @@
 - `background: true` + `interactions.get` 폴링이 영상 생성에서 실제로 동작하는지, 응답의 `output_video.data` 위치
 - 실제 클립의 해상도·길이·오디오 트랙 (`ffprobe`)
 - TTS 응답이 실제로 RIFF WAV인지
+
+### 4-1. 실사용 확인 (2026-12-12, yutu 0.11.2, Windows)
+
+- **MCP 쓰기 도구는 Claude Code에서 실패한다.** `video-insert` 호출 시 yutu가 확인용 elicitation을 보내는데 Claude Code가 `Invalid elicitation request`로 거부한다. CLI는 같은 확인을 `--yes`로 건너뛴다. → 업로드·삭제는 CLI(`pipeline upload`, `upload-test`, `src/youtube.ts`)로 한다. MCP는 읽기 도구(`video-list`)만 쓴다.
+- Windows에서 `--file`에 절대 경로를 주면 `path escapes from parent`로 거부된다(YUTU_ROOT 안이라도). `YUTU_ROOT`=홈, cwd=홈, 홈 기준 상대 경로로 넘긴다.
+- npm 설치본은 `yutu.cmd`(cmd.exe 경유)라 임의 문자열 인자가 안전하지 않다. 셸 없이 `node <prefix>/node_modules/@eat-pray-ai/yutu/bin/yutu`로 실행한다.
+- 업로드 응답(`--output json`)의 `id`가 영상 ID, `status.privacyStatus`·`status.containsSyntheticMedia`로 결과를 확인할 수 있다.

@@ -23,6 +23,7 @@ CLI 경로: 처음에 이 스킬 폴더 기준 `../../dist/pipeline.js`의 **절
 | 4 | 클립 생성 실패 | 중단. 업로드하지 않음 |
 | 5 | 후처리 실패 (나레이션 너무 김, ffmpeg) | 나레이션을 줄이거나 오류 보고 |
 | 6 | 같은 작업 폴더를 다른 실행이 처리 중 | 앞 실행이 끝나기를 기다린다 (새로 실행하지 않는다) |
+| 7 | YouTube 업로드·삭제 실패 | 메시지를 그대로 보고하고 멈춘다 |
 | 1 | 그 밖의 오류 (네트워크, TTS 응답 이상 등) | 메시지를 그대로 보고하고 멈춘다 |
 
 ## 1. 환경 점검
@@ -134,29 +135,18 @@ AskUserQuestion: 60초(기본, 추천) / 45초 / 30초 / 15초. 장면(클립) �
 
 ## 9. 비공개 업로드
 
-yutu MCP의 `video-insert` 도구를 호출한다.
+`node "<CLI>" upload --job "<jobDir>"` 한 번으로 끝난다. yutu CLI로 `video.mp4`를 올리고 `meta.json`에 기록까지 한다.
+- 제목·설명(+해시태그)·태그(`#` 제거)는 job spec에서 가져온다. 카테고리 28, **항상 비공개, 항상 AI 생성 표시**, 아동용 아님, 한국어, 구독자 알림 끔으로 고정이다.
+- **yutu MCP의 `video-insert`는 쓰지 않는다.** 확인 요청(elicitation)을 Claude Code가 거부해서 실패한다.
+- 작업 폴더는 홈 폴더 아래 있어야 한다(yutu 파일 접근 제한).
 
-| 인자 | 값 |
-|---|---|
-| `file` | `<jobDir>/video.mp4` 절대 경로 |
-| `title` | job.json의 `title` |
-| `description` | `description` + 빈 줄 + 해시태그를 공백으로 이어 붙인 것 |
-| `tags` | 해시태그에서 `#`을 뗀 목록 (**반드시 지정** — 비우면 yutu 기본 태그가 붙는다) |
-| `category_id` | `"28"` (과학기술) |
-| `privacy` | `"private"` — **항상 비공개** |
-| `contains_synthetic_media` | `true` — **항상 AI 생성 표시** |
-| `for_kids` | `false` |
-| `language` | `"ko"` |
-| `notify_subscribers` | `false` |
-
-결과에서 영상 ID를 찾아
-`node "<CLI>" record-upload --job "<jobDir>" --video-id <ID> --synthetic true`
-를 실행한다.
-업로드가 실패하면(할당량 초과 등) 오류를 그대로 알리고 `video.mp4` 위치를 알려준다. `record-upload`는 하지 않는다.
+- 0 → `{ url, videoId, privacy, containsSyntheticMedia }`. `privacy`가 `private`가 아니거나 `containsSyntheticMedia`가 false면 사용자에게 YouTube Studio에서 확인하라고 강조한다.
+- 7 → 업로드 실패(할당량 초과 `quotaExceeded`, 인증 401/403 등). 메시지를 그대로 알리고 `video.mp4` 위치를 알려준다. 인증 오류면 `/video-setup` 6단계를 안내한다. 자동으로 다시 시도하지 않는다.
+- 2 → 이미 업로드된 작업(중복 업로드 방지)이거나 아직 완성 전이다. 메시지대로 안내한다.
 
 ## 10. 결과 보고
 
-- 영상 URL (`record-upload`가 준 `url`)과 "비공개" 상태
+- 영상 URL (`upload`가 준 `url`)과 "비공개" 상태
 - 실제 비용 `actualCostUsd`
 - 작업 폴더 (`video.mp4`, `meta.json` 위치)
 - "YouTube Studio에서 확인한 뒤 직접 공개로 바꿔 주세요." — 공개 전환은 대신 하지 않는다.
