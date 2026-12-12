@@ -76,3 +76,8 @@ test('자막 폰트 기본값은 OS별 한글 폰트', async () => {
   expect(defaultSubtitleFont('darwin')).toBe('Apple SD Gothic Neo');
   expect(defaultSubtitleFont('linux')).toBe('Noto Sans CJK KR');
 });
+
+test('requireKey false면 설정 파일이 없어도 기본값을 준다', () => {
+  expect(loadConfig(dir, { requireKey: false }).costCapUsd).toBe(10);
+  expect(loadConfig(dir, { requireKey: false }).geminiApiKey).toBe('');
+});

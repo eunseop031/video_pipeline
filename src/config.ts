@@ -59,15 +59,17 @@ function merge(base: Partial<PipelineConfig>, patch: Partial<PipelineConfig>): P
   return { ...base, ...patch, pricing: { ...base.pricing, ...patch.pricing } as Pricing };
 }
 
-export function loadConfig(dir: string = configDir()): PipelineConfig {
+export function loadConfig(dir: string = configDir(), opts: { requireKey?: boolean } = {}): PipelineConfig {
+  const requireKey = opts.requireKey ?? true;
   const stored = readStored(dir);
   const envKey = process.env.GEMINI_API_KEY;
-  if (!stored && !envKey) {
+  if (requireKey && !stored && !envKey) {
     throw new ConfigError(`설정 파일이 없습니다. ${SETUP_HINT}`);
   }
   const cfg = merge(DEFAULT_CONFIG, stored ?? {}) as PipelineConfig;
   if (envKey) cfg.geminiApiKey = envKey;
-  if (!cfg.geminiApiKey) {
+  cfg.geminiApiKey ??= '';
+  if (requireKey && !cfg.geminiApiKey) {
     throw new ConfigError(`Gemini API 키가 없습니다. ${SETUP_HINT}`);
   }
   return cfg;
