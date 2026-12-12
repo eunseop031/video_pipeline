@@ -45,18 +45,20 @@ export async function doctor(probe: (cmd: string) => Promise<string | null> = pr
     hasApiKey = false;
   }
   const nodeOk = major >= 20;
+  const ydir = yutuDir();
+  const youtube = {
+    dir: ydir,
+    clientSecret: existsSync(join(ydir, 'client_secret.json')),
+    token: existsSync(join(ydir, 'youtube.token.json')),
+  };
   return {
-    ok: nodeOk && !!ffmpeg && !!ffprobe && !!yutu && hasApiKey,
+    ok: nodeOk && !!ffmpeg && !!ffprobe && !!yutu && hasApiKey && youtube.clientSecret && youtube.token,
     node: process.versions.node,
     nodeOk,
     ffmpeg,
     ffprobe,
     yutu,
     config: { dir, exists, hasApiKey },
-    youtube: {
-      dir: yutuDir(),
-      clientSecret: existsSync(join(yutuDir(), 'client_secret.json')),
-      token: existsSync(join(yutuDir(), 'youtube.token.json')),
-    },
+    youtube,
   };
 }

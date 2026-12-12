@@ -48,5 +48,33 @@ test('완료됐는데 영상 데이터가 없으면 throw', async () => {
 test('제한 시간이 지나면 throw', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'vp-omni-'));
   const c = client([{ id: 'int-1', status: 'in_progress' }]);
-  await expect(new GeminiOmniGenerator('k', 'm', { client: c, pollMs: 1, timeoutMs: 20 }).generateClip(req(dir))).rejects.toThrow(/시간 초과/);
+  await expect(new GeminiOmniGenerator('k', 'm', { client: c, pollMs: 1, timeoutMs: 20 }).generateClip(req(dir))).rejects.toThrow(/아직 끝나지 않았/);
+});
+
+test('[C1] onStarted로 interaction id를 즉시 알리고, resumeOperationId가 있으면 create 없이 get으로 회수', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vp-omni-'));
+  const data = Buffer.from('X').toString('base64');
+  const c = client([{ id: 'int-9', status: 'completed', output_video: { type: 'video', data } }]);
+  const gen = new GeminiOmniGenerator('k', 'm', { client: c, pollMs: 1 });
+  const started: string[] = [];
+  const res = await gen.generateClip(req(dir), { resumeOperationId: 'int-9', onStarted: (id) => started.push(id) });
+  expect(c.created).toHaveLength(0);
+  expect(res.operationId).toBe('int-9');
+  const c2 = client([{ id: 'int-1', status: 'completed', output_video: { type: 'video', data } }]);
+  await new GeminiOmniGenerator('k', 'm', { client: c2, pollMs: 1 }).generateClip(req(dir), { onStarted: (id) => started.push(id) });
+  expect(started).toEqual(['int-1']);
+});
+
+test('[C1] 시간 초과는 ClipStillRunningError (서버 작업이 아직 돌 수 있음)', async () => {
+  const { ClipStillRunningError } = await import('../src/generator/types.js');
+  const dir = mkdtempSync(join(tmpdir(), 'vp-omni-'));
+  const c = client([{ id: 'int-1', status: 'in_progress' }]);
+  await expect(new GeminiOmniGenerator('k', 'm', { client: c, pollMs: 1, timeoutMs: 5 }).generateClip(req(dir))).rejects.toBeInstanceOf(ClipStillRunningError);
+});
+
+test('[I5] 영상은 inline 전달을 명시해 요청한다', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vp-omni-'));
+  const c = client([{ id: 'int-1', status: 'completed', output_video: { type: 'video', data: 'eA==' } }]);
+  await new GeminiOmniGenerator('k', 'm', { client: c, pollMs: 1 }).generateClip(req(dir));
+  expect((c.created[0].response_format as any).delivery).toBe('inline');
 });

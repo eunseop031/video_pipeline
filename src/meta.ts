@@ -21,6 +21,8 @@ export interface Meta {
   actualCostUsd: number;
   clips: ClipRecord[];
   failure?: { index: number; message: string };
+  /** 시작됐지만 아직 회수하지 못한 클립 작업 (재실행 시 새로 만들지 않고 이어 받는다) */
+  pending?: { index: number; operationId: string; startedAt: string };
   narration?: {
     model: string;
     voice: string;

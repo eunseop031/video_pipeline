@@ -44,3 +44,7 @@ export class NarrationTooLongError extends PipelineError {
     );
   }
 }
+
+export class JobLockedError extends PipelineError {
+  override readonly exitCode = 6;
+}

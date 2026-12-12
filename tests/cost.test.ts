@@ -43,3 +43,8 @@ test('금액은 센트 단위 반올림', () => {
   expect(e.ttsUsd).toBe(0.02);
   expect(e.totalUsd).toBe(2.02);
 });
+
+test('[I3] 단가가 숫자가 아니면 throw (NaN으로 상한이 꺼지지 않게)', () => {
+  expect(() => estimateCost(validSpec(), { videoUsdPerSecond: NaN, ttsUsdPerScene: 0.01 }, 10)).toThrow();
+  expect(() => estimateCost(validSpec(), p, NaN)).toThrow();
+});

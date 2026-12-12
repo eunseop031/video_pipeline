@@ -101,3 +101,41 @@ test('narrated 상태(나레이션 먼저 만든 경우)에서도 클립을 생�
   expect(fake.calls).toHaveLength(4);
   expect(m.status).toBe('generated');
 });
+
+class ResumableFake extends FakeGenerator {
+  resumed: (string | undefined)[] = [];
+  constructor(private crashAt?: number) { super(); }
+  override async generateClip(req: any, hooks?: any) {
+    this.resumed.push(hooks?.resumeOperationId);
+    const i = this.calls.length;
+    if (!hooks?.resumeOperationId) hooks?.onStarted?.(`op-new-${i}`);
+    if (this.crashAt === i) { this.calls.push(req); throw Object.assign(new Error('killed'), { simulateCrash: true }); }
+    return super.generateClip(req);
+  }
+}
+
+test('[C1] create 직후 중단돼도 meta.pending에 id가 남고, 재실행 시 그 id로 회수(새 create 없음)', async () => {
+  const dir = makeJob();
+  const { ClipStillRunningError } = await import('../src/generator/types.js');
+  const crash = new (class extends FakeGenerator {
+    override async generateClip(req: any, hooks?: any) {
+      if (this.calls.length === 1) { hooks?.onStarted?.('op-pending-1'); this.calls.push(req); throw new ClipStillRunningError('op-pending-1'); }
+      hooks?.onStarted?.(`op-${this.calls.length}`);
+      return super.generateClip(req);
+    }
+  })();
+  await expect(generateClips(dir, crash, opts)).rejects.toThrow();
+  const m = readMeta(dir);
+  expect(m.pending).toEqual(expect.objectContaining({ index: 1, operationId: 'op-pending-1' }));
+  const again = new ResumableFake();
+  const m2 = await generateClips(dir, again, opts);
+  expect(again.resumed).toEqual(['op-pending-1', undefined, undefined]);
+  expect(m2.pending).toBeUndefined();
+  expect(m2.status).toBe('generated');
+});
+
+test('[C1] 일반 실패면 pending은 지워진다', async () => {
+  const dir = makeJob();
+  await expect(generateClips(dir, new FakeGenerator(0), opts)).rejects.toThrow();
+  expect(readMeta(dir).pending).toBeUndefined();
+});

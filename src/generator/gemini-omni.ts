@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { GoogleGenAI } from '@google/genai';
-import type { ClipRequest, ClipResult, VideoGenerator } from './types.js';
+import { ClipStillRunningError, type ClipHooks, type ClipRequest, type ClipResult, type VideoGenerator } from './types.js';
 
 /** 이 모듈이 쓰는 Interactions API 부분만 (테스트에서 가짜로 바꿔 끼운다) */
 export interface InteractionLike {
@@ -37,8 +37,16 @@ export class GeminiOmniGenerator implements VideoGenerator {
     this.timeoutMs = opts.timeoutMs ?? 10 * 60_000;
   }
 
-  async generateClip(req: ClipRequest): Promise<ClipResult> {
-    let it = await this.client.interactions.create({
+  async generateClip(req: ClipRequest, hooks: ClipHooks = {}): Promise<ClipResult> {
+    let it = hooks.resumeOperationId
+      ? await this.client.interactions.get(hooks.resumeOperationId)
+      : await this.create(req);
+    if (!hooks.resumeOperationId) hooks.onStarted?.(it.id);
+    return this.waitAndSave(it, req);
+  }
+
+  private create(req: ClipRequest): Promise<InteractionLike> {
+    return this.client.interactions.create({
       model: this.model,
       input: req.prompt,
       response_format: {
@@ -46,16 +54,21 @@ export class GeminiOmniGenerator implements VideoGenerator {
         duration: `${req.durationSec}s`,
         aspect_ratio: req.aspectRatio,
         resolution: req.resolution,
+        delivery: 'inline',
       },
       background: true,
     });
+  }
+
+  private async waitAndSave(first: InteractionLike, req: ClipRequest): Promise<ClipResult> {
+    let it = first;
     const id = it.id;
     const deadline = Date.now() + this.timeoutMs;
     while (it.status !== 'completed') {
       if (FAILED.has(it.status)) {
         throw new Error(`영상 생성 ${it.status}: ${it.error?.message ?? '원인 미상'} (interaction ${id})`);
       }
-      if (Date.now() > deadline) throw new Error(`영상 생성 시간 초과 (interaction ${id})`);
+      if (Date.now() > deadline) throw new ClipStillRunningError(id);
       await sleep(this.pollMs);
       it = await this.client.interactions.get(id);
     }

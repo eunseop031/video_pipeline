@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { Pricing } from './config.js';
 import { estimateCost, roundUsd } from './cost.js';
 import { ClipGenerationError, CostCapError } from './errors.js';
-import type { VideoGenerator } from './generator/types.js';
+import { ClipStillRunningError, type VideoGenerator } from './generator/types.js';
 import { buildClipPrompt, CLIP_SECONDS } from './job.js';
 import { readMeta, writeMeta, type ClipRecord, type Meta } from './meta.js';
 
@@ -39,22 +39,29 @@ export async function generateClips(jobDir: string, gen: VideoGenerator, opts: G
     if (have.has(i)) continue;
     const file = clipFileName(i);
     const outFile = join(jobDir, file);
+    const resumeOperationId = meta.pending?.index === i ? meta.pending.operationId : undefined;
     try {
-      const res = await gen.generateClip({
-        prompt: buildClipPrompt(meta.spec, i),
-        durationSec: CLIP_SECONDS,
-        aspectRatio: '9:16',
-        resolution: '720p',
-        outFile,
-      });
+      const res = await gen.generateClip(
+        { prompt: buildClipPrompt(meta.spec, i), durationSec: CLIP_SECONDS, aspectRatio: '9:16', resolution: '720p', outFile },
+        {
+          resumeOperationId,
+          onStarted: (operationId) => {
+            meta.pending = { index: i, operationId, startedAt: new Date().toISOString() };
+            writeMeta(jobDir, meta);
+          },
+        },
+      );
       const rec: ClipRecord = { index: i, file, model: gen.model, operationId: res.operationId, costUsd: costPerClip };
       meta.clips.push(rec);
       meta.clips.sort((a, b) => a.index - b.index);
       meta.actualCostUsd = roundUsd(meta.actualCostUsd + costPerClip);
+      delete meta.pending;
       writeMeta(jobDir, meta);
     } catch (e) {
       rmSync(outFile, { force: true });
       const message = e instanceof Error ? e.message : String(e);
+      // 아직 서버에서 도는 작업은 pending으로 남겨 다음 실행이 회수하게 한다 (이중 과금 방지)
+      if (!(e instanceof ClipStillRunningError)) delete meta.pending;
       meta.status = 'failed';
       meta.failure = { index: i, message };
       writeMeta(jobDir, meta);

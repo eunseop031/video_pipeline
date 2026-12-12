@@ -56,7 +56,7 @@ output/20261212_1430_tornado-spin/
 
 ## CLI (스킬이 내부에서 사용)
 
-`node dist/pipeline.js <명령>`: `doctor`, `config set`, `init`, `estimate`, `narrate`, `generate`, `assemble`, `produce`, `record-upload`.
+`node dist/pipeline.js <명령>`: `doctor`, `config set-key`(API 키, 화면에 표시 안 함), `config set`, `init`, `estimate`, `narrate`, `generate`, `assemble`, `produce`, `record-upload`.
 결과는 JSON으로 출력한다. 종료 코드는 다음과 같다.
 
 | 코드 | 의미 |
@@ -65,6 +65,7 @@ output/20261212_1430_tornado-spin/
 | 3 | 비용 상한 초과 |
 | 4 | 클립 생성 실패 |
 | 5 | 후처리 실패 |
+| 6 | 같은 작업 폴더를 다른 실행이 처리 중 |
 
 ## 개발
 

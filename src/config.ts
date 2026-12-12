@@ -49,7 +49,7 @@ function readStored(dir: string): Partial<PipelineConfig> | undefined {
   const file = configFile(dir);
   if (!existsSync(file)) return undefined;
   try {
-    return JSON.parse(readFileSync(file, 'utf8')) as Partial<PipelineConfig>;
+    return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as Partial<PipelineConfig>;
   } catch (e) {
     throw new ConfigError(`설정 파일(${file})을 읽을 수 없습니다. ${SETUP_HINT}`, String(e));
   }
@@ -69,10 +69,27 @@ export function loadConfig(dir: string = configDir(), opts: { requireKey?: boole
   const cfg = merge(DEFAULT_CONFIG, stored ?? {}) as PipelineConfig;
   if (envKey) cfg.geminiApiKey = envKey;
   cfg.geminiApiKey ??= '';
+  validateNumbers(cfg, dir);
   if (requireKey && !cfg.geminiApiKey) {
     throw new ConfigError(`Gemini API 키가 없습니다. ${SETUP_HINT}`);
   }
   return cfg;
+}
+
+export const isPositiveNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
+
+/** 비용 안전장치가 잘못된 값(문자열·NaN·음수)으로 조용히 꺼지지 않게 막는다 */
+function validateNumbers(cfg: PipelineConfig, dir: string): void {
+  const bad = Object.entries({
+    costCapUsd: cfg.costCapUsd,
+    'pricing.videoUsdPerSecond': cfg.pricing?.videoUsdPerSecond,
+    'pricing.ttsUsdPerScene': cfg.pricing?.ttsUsdPerScene,
+  }).filter(([, v]) => !isPositiveNumber(v));
+  if (bad.length > 0) {
+    throw new ConfigError(
+      `설정값이 올바른 양수가 아닙니다: ${bad.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ')} (${configFile(dir)})`,
+    );
+  }
 }
 
 export function saveConfig(patch: Partial<PipelineConfig>, dir: string = configDir()): void {

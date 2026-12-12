@@ -5,9 +5,8 @@ description: 쇼츠 파이프라인(/make-video)을 처음 쓰기 전 환경을 
 
 # /video-setup — 설정 마법사
 
-각 단계 전에 `node "$PIPELINE" doctor`로 상태를 확인하고 **이미 된 단계는 건너뛴다.**
-CLI 경로: `PIPELINE="${CLAUDE_PLUGIN_ROOT}/dist/pipeline.js"`
-(`CLAUDE_PLUGIN_ROOT`가 비어 있으면 이 스킬 폴더 기준 `../../dist/pipeline.js`)
+각 단계 전에 `node "<CLI>" doctor`로 상태를 확인하고 **이미 된 단계는 건너뛴다.**
+CLI 경로: 처음에 이 스킬 폴더 기준 `../../dist/pipeline.js`의 **절대 경로**를 한 번 확인한다. `${CLAUDE_PLUGIN_ROOT}/dist/pipeline.js`와 같은 파일이다. Bash 호출 사이에는 쉘 변수가 남지 않으므로, 아래 `<CLI>`에는 매번 그 절대 경로를 직접 써넣는다.
 
 `doctor` 출력 필드는 다음과 같다.
 - `nodeOk`, `node`
@@ -43,12 +42,13 @@ CLI 경로: `PIPELINE="${CLAUDE_PLUGIN_ROOT}/dist/pipeline.js"`
 
 `config.hasApiKey`가 false면:
 1. https://aistudio.google.com/apikey 에서 키를 만들라고 안내한다. 영상 생성은 유료 등급이 필요하므로 결제 설정도 해야 한다고 알린다.
-2. **키를 대화에 붙여넣지 말라고 먼저 말한다.** 사용자가 프롬프트에 직접 아래 명령을 입력하게 한다(`!`로 시작하면 이 세션에서 바로 실행된다).
+2. **키를 이 대화에 붙여넣지 말라고 먼저 말한다.** Claude Code의 `!` 명령도 명령과 출력이 대화 기록에 남으므로 쓰지 않는다.
+3. 사용자에게 **Claude Code 밖의 별도 터미널**(PowerShell 또는 터미널 앱)을 열어 아래 명령을 실행하라고 안내한다. `<CLI>`는 확인한 절대 경로로 채워서 보여준다.
    ```
-   ! node "<PIPELINE 실제 경로>" config set geminiApiKey <발급받은 키>
+   node "<CLI>" config set-key
    ```
-   `<PIPELINE 실제 경로>`는 확인한 절대 경로로 채워서 보여준다.
-3. Claude가 키를 받아 대신 입력하지 않는다. 사용자가 실수로 키를 붙여넣었다면 키를 다시 말하지 말고, 바로 위 명령으로 저장한 뒤 노출된 키는 폐기하고 새로 발급하라고 권한다.
+   프롬프트가 나오면 키를 붙여넣고 Enter를 누른다. 입력한 내용은 화면에 표시되지 않는다.
+   Claude는 키를 받아 대신 입력하지 않는다. 사용자가 실수로 키를 대화에 붙여넣었다면 그 키를 다시 말하지 말고, 키를 폐기한 뒤 새로 발급받아 위 방법으로 저장하라고 권한다.
 4. `doctor`로 `hasApiKey: true`를 확인한다(키 값은 출력되지 않는다).
 
 ## 5. Google Cloud: YouTube Data API + OAuth 클라이언트

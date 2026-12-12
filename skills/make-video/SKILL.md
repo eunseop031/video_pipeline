@@ -11,10 +11,9 @@ argument-hint: "[주제 (생략하면 트렌드 기반 5개 제안)]"
 
 ## 준비
 
-CLI 경로: `PIPELINE="${CLAUDE_PLUGIN_ROOT}/dist/pipeline.js"`
-(`CLAUDE_PLUGIN_ROOT`가 비어 있으면 이 스킬 폴더 기준 `../../dist/pipeline.js`)
+CLI 경로: 처음에 이 스킬 폴더 기준 `../../dist/pipeline.js`의 **절대 경로**를 한 번 확인한다. `${CLAUDE_PLUGIN_ROOT}/dist/pipeline.js`와 같은 파일이다. Bash 호출 사이에는 쉘 변수가 남지 않는다. 그래서 아래에서 `<CLI>`라고 쓴 곳에는 **매번 그 절대 경로를 직접 써넣는다.**
 
-모든 명령은 `node "$PIPELINE" <명령>`으로 실행하며, 성공하면 stdout에 JSON 한 줄을 낸다. 실패하면 stderr에 `{"error","message","details"}`를 내고 종료 코드로 원인을 알린다.
+모든 명령은 `node "<CLI>" <명령>`으로 실행하며, 성공하면 stdout에 JSON 한 줄을 낸다. 실패하면 stderr에 `{"error","message","details"}`를 내고 종료 코드로 원인을 알린다.
 
 | 종료 코드 | 의미 | 할 일 |
 |---|---|---|
@@ -23,10 +22,12 @@ CLI 경로: `PIPELINE="${CLAUDE_PLUGIN_ROOT}/dist/pipeline.js"`
 | 3 | 비용 상한 초과 | 사용자에게 금액을 보여주고 확인받은 경우에만 `--allow-over-cap` |
 | 4 | 클립 생성 실패 | 중단. 업로드하지 않음 |
 | 5 | 후처리 실패 (나레이션 너무 김, ffmpeg) | 나레이션을 줄이거나 오류 보고 |
+| 6 | 같은 작업 폴더를 다른 실행이 처리 중 | 앞 실행이 끝나기를 기다린다 (새로 실행하지 않는다) |
+| 1 | 그 밖의 오류 (네트워크, TTS 응답 이상 등) | 메시지를 그대로 보고하고 멈춘다 |
 
 ## 1. 환경 점검
 
-`node "$PIPELINE" doctor` → `ok`가 false면 빠진 항목(`ffmpeg`, `ffprobe`, `yutu`, `config.hasApiKey`, `nodeOk`)을 알려주고 **`/video-setup`을 먼저 실행하라고 안내한 뒤 멈춘다.**
+`node "<CLI>" doctor` → `ok`가 false면 빠진 항목(`nodeOk`, `ffmpeg`, `ffprobe`, `yutu`, `config.hasApiKey`, `youtube.clientSecret`, `youtube.token`)을 알려주고 **`/video-setup`을 먼저 실행하라고 안내한 뒤 멈춘다.**
 
 ## 2. 주제 결정
 
@@ -102,7 +103,7 @@ AskUserQuestion: 60초(기본, 추천) / 45초 / 30초 / 15초. 장면(클립) �
 }
 ```
 
-`node "$PIPELINE" init --spec output/_drafts/job-<slug>.json` → `{ jobDir, estimate }`.
+`node "<CLI>" init --spec output/_drafts/job-<slug>.json` → `{ jobDir, estimate }`.
 종료 코드 2면 `details`의 문제를 모두 고쳐 다시 `init`한다.
 
 ## 7. 승인 화면 (비용 발생 전, 한 번에 보여주기)
@@ -122,7 +123,9 @@ AskUserQuestion: 60초(기본, 추천) / 45초 / 30초 / 15초. 장면(클립) �
 
 ## 8. 생성
 
-`node "$PIPELINE" produce --job "<jobDir>"` (몇 분 걸린다. Bash timeout은 최대값 600000ms로 하고, 시간이 초과되면 같은 명령을 다시 실행한다. 이미 만든 클립은 건너뛰고 다시 과금하지 않는다.)
+`node "<CLI>" produce --job "<jobDir>"`를 **Bash의 `run_in_background: true`로 실행**하고 완료 알림을 기다린다. 클립 하나에 몇 분씩 걸려서 60초 영상은 10분을 넘길 수 있다. 기다리는 동안 같은 명령을 또 실행하지 않는다(잠금 때문에 종료 코드 6이 난다).
+
+- 중간에 끊겼거나 클립 하나가 "아직 끝나지 않았습니다"로 멈췄다면 같은 명령을 다시 실행하면 된다. 이미 만든 클립은 건너뛴다. 진행 중이던 작업은 새로 만들지 않고 이어서 받아오므로 **다시 과금되지 않는다.**
 
 - 0 → `{ status: "assembled", video, actualCostUsd }`
 - 4 → 몇 번째 클립이 왜 실패했는지, 성공한 클립이 `<jobDir>/clips/`에 남아 있다는 것을 알리고 **여기서 끝낸다. 업로드하지 않는다.** 자동으로 다시 시도하지 않는다.
@@ -147,7 +150,7 @@ yutu MCP의 `video-insert` 도구를 호출한다.
 | `notify_subscribers` | `false` |
 
 결과에서 영상 ID를 찾아
-`node "$PIPELINE" record-upload --job "<jobDir>" --video-id <ID> --synthetic true`
+`node "<CLI>" record-upload --job "<jobDir>" --video-id <ID> --synthetic true`
 를 실행한다.
 업로드가 실패하면(할당량 초과 등) 오류를 그대로 알리고 `video.mp4` 위치를 알려준다. `record-upload`는 하지 않는다.
 

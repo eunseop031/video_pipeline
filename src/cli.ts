@@ -6,6 +6,8 @@ import { DEFAULT_CONFIG, loadConfig, saveConfig, type PipelineConfig } from './c
 import { estimateCost } from './cost.js';
 import { doctor, probeTool } from './doctor.js';
 import { ConfigError, CostCapError, PipelineError, SpecError } from './errors.js';
+import { withJobLock } from './lock.js';
+import { readSecret } from './secret.js';
 import { assemble } from './ffmpeg.js';
 import { generateClips } from './generate.js';
 import { GeminiOmniGenerator } from './generator/gemini-omni.js';
@@ -24,6 +26,8 @@ export interface CliDeps {
   stderr(s: string): void;
   probeTool(cmd: string): Promise<string | null>;
   cwd(): string;
+  /** 화면에 표시하지 않고 비밀 값을 입력받는다 */
+  readSecret(prompt: string): Promise<string>;
 }
 
 const defaultDeps: CliDeps = {
@@ -34,10 +38,12 @@ const defaultDeps: CliDeps = {
   stderr: (s) => process.stderr.write(s + '\n'),
   probeTool,
   cwd: () => process.cwd(),
+  readSecret,
 };
 
 export const USAGE = `사용법: pipeline <명령> [옵션]
   doctor                                   환경 점검 (node, ffmpeg, ffprobe, yutu, 설정)
+  config set-key                           Gemini API 키 입력 (화면에 표시 안 함, 별도 터미널에서 실행)
   config set <key> <value>                 설정 저장 (예: pricing.videoUsdPerSecond 0.07)
   init --spec <job.json> [--output <dir>]  job spec 검증 → 작업 폴더 생성 → 예상 비용
   estimate --job <dir>                     남은 작업 기준 예상 비용
@@ -48,10 +54,10 @@ export const USAGE = `사용법: pipeline <명령> [옵션]
   record-upload --job <dir> --video-id <id> --synthetic <true|false>`;
 
 const CONFIG_KEYS = new Set([
-  'geminiApiKey', 'videoModel', 'ttsModel', 'ttsVoice', 'costCapUsd', 'subtitleFont', 'outputDir',
+  'videoModel', 'ttsModel', 'ttsVoice', 'costCapUsd', 'subtitleFont', 'outputDir',
   'pricing.videoUsdPerSecond', 'pricing.ttsUsdPerScene',
 ]);
-const SECRET_KEYS = new Set(['geminiApiKey']);
+const NUMBER_KEYS = new Set(['costCapUsd', 'pricing.videoUsdPerSecond', 'pricing.ttsUsdPerScene']);
 
 function jobDirOf(job: string | undefined, cwd: string): string {
   if (!job) throw new SpecError('--job <작업 폴더>가 필요합니다.');
@@ -105,9 +111,22 @@ async function run(argv: string[], d: CliDeps): Promise<unknown> {
 
     case 'config': {
       const [sub, key, value] = positionals;
+      if (sub === 'set-key') {
+        const apiKey = (await d.readSecret('Gemini API 키 (입력 내용은 표시되지 않습니다): ')).trim();
+        if (!apiKey) throw new ConfigError('API 키가 입력되지 않았습니다.');
+        saveConfig({ geminiApiKey: apiKey });
+        return { ok: true, key: 'geminiApiKey' };
+      }
       if (sub !== 'set' || !key || value === undefined) throw new SpecError(`config set <key> <value>\n${USAGE}`);
+      if (key === 'geminiApiKey') {
+        throw new ConfigError('API 키는 명령 기록에 남지 않도록 "config set-key"로 입력하세요 (별도 터미널에서 실행).');
+      }
       if (!CONFIG_KEYS.has(key)) throw new ConfigError(`알 수 없는 설정 키: ${key} (가능: ${[...CONFIG_KEYS].join(', ')})`);
-      const parsed: string | number = /^-?\d+(\.\d+)?$/.test(value) && !SECRET_KEYS.has(key) ? Number(value) : value;
+      let parsed: string | number = value;
+      if (NUMBER_KEYS.has(key)) {
+        parsed = /^\d+(\.\d+)?$/.test(value) ? Number(value) : NaN;
+        if (!(parsed > 0)) throw new ConfigError(`${key}는 0보다 큰 숫자여야 합니다 (소수점은 . 사용): ${value}`);
+      }
       const patch: Record<string, unknown> = {};
       if (key.startsWith('pricing.')) patch.pricing = { [key.slice(8)]: parsed };
       else patch[key] = parsed;
@@ -135,55 +154,65 @@ async function run(argv: string[], d: CliDeps): Promise<unknown> {
 
     case 'narrate': {
       const jobDir = jobDirOf(values.job, cwd);
-      const cfg = loadConfig();
-      const m = await synthesizeScenes(jobDir, d.makeTts(cfg), cfg.pricing.ttsUsdPerScene);
-      return { status: m.status, narration: m.narration };
+      return withJobLock(jobDir, async () => {
+        const cfg = loadConfig();
+        const m = await synthesizeScenes(jobDir, d.makeTts(cfg), cfg.pricing.ttsUsdPerScene);
+        return { status: m.status, narration: m.narration };
+      });
     }
 
     case 'generate': {
       const jobDir = jobDirOf(values.job, cwd);
-      const cfg = loadConfig();
-      const m = await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
-      return { status: m.status, actualCostUsd: m.actualCostUsd, clips: m.clips };
+      return withJobLock(jobDir, async () => {
+        const cfg = loadConfig();
+        const m = await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
+        return { status: m.status, actualCostUsd: m.actualCostUsd, clips: m.clips };
+      });
     }
 
     case 'assemble': {
       const jobDir = jobDirOf(values.job, cwd);
-      const cfg = loadConfig();
-      const m = await assemble(jobDir, { font: cfg.subtitleFont });
-      return { status: m.status, video: join(jobDir, 'video.mp4') };
+      return withJobLock(jobDir, async () => {
+        const cfg = loadConfig();
+        const m = await assemble(jobDir, { font: cfg.subtitleFont });
+        return { status: m.status, video: join(jobDir, 'video.mp4') };
+      });
     }
 
     case 'produce': {
       const jobDir = jobDirOf(values.job, cwd);
-      const cfg = loadConfig();
-      let m = readMeta(jobDir);
-      if (m.status !== 'assembled' && m.status !== 'uploaded') {
-        // 아무것도 만들기 전에 비용 상한부터 확인
-        const est = estimateCost(m.spec, cfg.pricing, cfg.costCapUsd, existingClipCount(jobDir));
-        if (est.exceedsCap && !allowOverCap) throw new CostCapError(est);
-        await synthesizeScenes(jobDir, d.makeTts(cfg), cfg.pricing.ttsUsdPerScene);
-        await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
-        m = await assemble(jobDir, { font: cfg.subtitleFont });
-      }
-      return { status: m.status, video: join(jobDir, 'video.mp4'), actualCostUsd: m.actualCostUsd };
+      return withJobLock(jobDir, async () => {
+        const cfg = loadConfig();
+        let m = readMeta(jobDir);
+        if (m.status !== 'assembled' && m.status !== 'uploaded') {
+          // 아무것도 만들기 전에 비용 상한부터 확인
+          const est = estimateCost(m.spec, cfg.pricing, cfg.costCapUsd, existingClipCount(jobDir));
+          if (est.exceedsCap && !allowOverCap) throw new CostCapError(est);
+          await synthesizeScenes(jobDir, d.makeTts(cfg), cfg.pricing.ttsUsdPerScene);
+          await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
+          m = await assemble(jobDir, { font: cfg.subtitleFont });
+        }
+        return { status: m.status, video: join(jobDir, 'video.mp4'), actualCostUsd: m.actualCostUsd };
+      });
     }
 
     case 'record-upload': {
       const jobDir = jobDirOf(values.job, cwd);
-      const videoId = values['video-id'];
-      if (!videoId || !/^[\w-]+$/.test(videoId)) throw new SpecError('--video-id <영상 ID>가 필요합니다.');
-      if (values.synthetic !== 'true' && values.synthetic !== 'false') throw new SpecError('--synthetic true|false가 필요합니다.');
-      const m = readMeta(jobDir);
-      const url = `https://youtube.com/shorts/${videoId}`;
-      m.youtube = {
-        videoId, url, privacy: 'private',
-        containsSyntheticMedia: values.synthetic === 'true',
-        uploadedAt: d.now().toISOString(),
-      };
-      m.status = 'uploaded';
-      writeMeta(jobDir, m);
-      return { url, videoId };
+      return withJobLock(jobDir, async () => {
+        const videoId = values['video-id'];
+        if (!videoId || !/^[\w-]+$/.test(videoId)) throw new SpecError('--video-id <영상 ID>가 필요합니다.');
+        if (values.synthetic !== 'true' && values.synthetic !== 'false') throw new SpecError('--synthetic true|false가 필요합니다.');
+        const m = readMeta(jobDir);
+        const url = `https://youtube.com/shorts/${videoId}`;
+        m.youtube = {
+          videoId, url, privacy: 'private',
+          containsSyntheticMedia: values.synthetic === 'true',
+          uploadedAt: d.now().toISOString(),
+        };
+        m.status = 'uploaded';
+        writeMeta(jobDir, m);
+        return { url, videoId };
+      });
     }
 
     default:

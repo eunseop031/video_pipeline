@@ -81,3 +81,21 @@ test('requireKey false면 설정 파일이 없어도 기본값을 준다', () =>
   expect(loadConfig(dir, { requireKey: false }).costCapUsd).toBe(10);
   expect(loadConfig(dir, { requireKey: false }).geminiApiKey).toBe('');
 });
+
+test.each([
+  [{ costCapUsd: 'abc' }],
+  [{ costCapUsd: -1 }],
+  [{ pricing: { videoUsdPerSecond: '0,07' } }],
+  [{ pricing: { ttsUsdPerScene: null } }],
+])('[I3] 비용 관련 값이 유한한 양수가 아니면 ConfigError (%j)', async (bad) => {
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ geminiApiKey: 'k', ...bad }));
+  expect(() => loadConfig(dir)).toThrow(ConfigError);
+  expect(() => loadConfig(dir, { requireKey: false })).toThrow(ConfigError);
+});
+
+test('[I3] config.json BOM 무시', async () => {
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(join(dir, 'config.json'), '﻿' + JSON.stringify({ geminiApiKey: 'k' }));
+  expect(loadConfig(dir).geminiApiKey).toBe('k');
+});

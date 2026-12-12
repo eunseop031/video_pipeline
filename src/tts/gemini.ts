@@ -20,7 +20,7 @@ export class GeminiTts implements TtsEngine {
       model: this.model,
       input: text,
       response_format: { type: 'audio', mime_type: 'audio/wav' },
-      speech_config: [{ voice: this.voice }],
+      generation_config: { speech_config: [{ voice: this.voice }] },
     });
     const data = it.output_audio?.data;
     if (!data) throw new Error(`TTS 응답에 오디오가 없습니다 (status ${it.status ?? '?'})`);

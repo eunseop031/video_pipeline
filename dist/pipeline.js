@@ -22511,8 +22511,8 @@ var require_websocket_server = __commonJS({
 });
 
 // src/cli.ts
-import { existsSync as existsSync7, readFileSync as readFileSync3 } from "node:fs";
-import { isAbsolute, join as join8, resolve } from "node:path";
+import { existsSync as existsSync7, readFileSync as readFileSync4 } from "node:fs";
+import { isAbsolute, join as join9, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -22570,6 +22570,9 @@ var NarrationTooLongError = class extends PipelineError {
   durationSec;
   exitCode = 5;
 };
+var JobLockedError = class extends PipelineError {
+  exitCode = 6;
+};
 
 // src/config.ts
 function defaultSubtitleFont(platform = process.platform) {
@@ -22597,7 +22600,7 @@ function readStored(dir) {
   const file = configFile(dir);
   if (!existsSync(file)) return void 0;
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
   } catch (e2) {
     throw new ConfigError(`\uC124\uC815 \uD30C\uC77C(${file})\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4. ${SETUP_HINT}`, String(e2));
   }
@@ -22615,10 +22618,24 @@ function loadConfig(dir = configDir(), opts = {}) {
   const cfg = merge(DEFAULT_CONFIG, stored ?? {});
   if (envKey) cfg.geminiApiKey = envKey;
   cfg.geminiApiKey ??= "";
+  validateNumbers(cfg, dir);
   if (requireKey && !cfg.geminiApiKey) {
     throw new ConfigError(`Gemini API \uD0A4\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4. ${SETUP_HINT}`);
   }
   return cfg;
+}
+var isPositiveNumber = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+function validateNumbers(cfg, dir) {
+  const bad = Object.entries({
+    costCapUsd: cfg.costCapUsd,
+    "pricing.videoUsdPerSecond": cfg.pricing?.videoUsdPerSecond,
+    "pricing.ttsUsdPerScene": cfg.pricing?.ttsUsdPerScene
+  }).filter(([, v]) => !isPositiveNumber(v));
+  if (bad.length > 0) {
+    throw new ConfigError(
+      `\uC124\uC815\uAC12\uC774 \uC62C\uBC14\uB978 \uC591\uC218\uAC00 \uC544\uB2D9\uB2C8\uB2E4: ${bad.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(", ")} (${configFile(dir)})`
+    );
+  }
 }
 function saveConfig(patch, dir = configDir()) {
   mkdirSync(dir, { recursive: true });
@@ -22765,6 +22782,9 @@ function createJobDir(spec, outputRoot, now) {
 // src/cost.ts
 var roundUsd = (n) => Math.round(n * 100 + Number.EPSILON) / 100;
 function estimateCost(spec, pricing, capUsd, existingClips = 0) {
+  for (const [k, v] of Object.entries({ ...pricing, capUsd })) {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new Error(`\uBE44\uC6A9 \uC124\uC815\uAC12 ${k}\uC774 \uC62C\uBC14\uB978 \uC22B\uC790\uAC00 \uC544\uB2D9\uB2C8\uB2E4: ${String(v)}`);
+  }
   const clipsToGenerate = Math.max(0, spec.scenes.length - existingClips);
   const videoSeconds = clipsToGenerate * CLIP_SECONDS;
   const rawVideo = videoSeconds * pricing.videoUsdPerSecond;
@@ -22812,46 +22832,139 @@ async function doctor(probe2 = probeTool) {
     hasApiKey = false;
   }
   const nodeOk = major >= 20;
+  const ydir = yutuDir();
+  const youtube = {
+    dir: ydir,
+    clientSecret: existsSync3(join3(ydir, "client_secret.json")),
+    token: existsSync3(join3(ydir, "youtube.token.json"))
+  };
   return {
-    ok: nodeOk && !!ffmpeg && !!ffprobe && !!yutu && hasApiKey,
+    ok: nodeOk && !!ffmpeg && !!ffprobe && !!yutu && hasApiKey && youtube.clientSecret && youtube.token,
     node: process.versions.node,
     nodeOk,
     ffmpeg,
     ffprobe,
     yutu,
     config: { dir, exists, hasApiKey },
-    youtube: {
-      dir: yutuDir(),
-      clientSecret: existsSync3(join3(yutuDir(), "client_secret.json")),
-      token: existsSync3(join3(yutuDir(), "youtube.token.json"))
-    }
+    youtube
   };
+}
+
+// src/lock.ts
+import { readFileSync as readFileSync2, rmSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { join as join4 } from "node:path";
+var LOCK = ".lock";
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e2) {
+    return e2.code === "EPERM";
+  }
+}
+function tryCreate(file) {
+  try {
+    writeFileSync2(file, JSON.stringify({ pid: process.pid, startedAt: (/* @__PURE__ */ new Date()).toISOString() }), { flag: "wx" });
+    return true;
+  } catch (e2) {
+    if (e2.code === "EEXIST") return false;
+    throw e2;
+  }
+}
+async function withJobLock(jobDir, fn) {
+  const file = join4(jobDir, LOCK);
+  if (!tryCreate(file)) {
+    let pid = 0;
+    try {
+      pid = Number(JSON.parse(readFileSync2(file, "utf8")).pid) || 0;
+    } catch {
+      pid = 0;
+    }
+    if (pid && alive(pid)) {
+      throw new JobLockedError(`\uC774 \uC791\uC5C5 \uD3F4\uB354\uB294 \uB2E4\uB978 \uC2E4\uD589(pid ${pid})\uC774 \uCC98\uB9AC \uC911\uC785\uB2C8\uB2E4. \uB05D\uB0A0 \uB54C\uAE4C\uC9C0 \uAE30\uB2E4\uB9AC\uC138\uC694.`, { pid });
+    }
+    rmSync(file, { force: true });
+    if (!tryCreate(file)) throw new JobLockedError("\uC791\uC5C5 \uD3F4\uB354 \uC7A0\uAE08\uC744 \uC5BB\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4. \uC7A0\uC2DC \uD6C4 \uB2E4\uC2DC \uC2E4\uD589\uD558\uC138\uC694.");
+  }
+  try {
+    return await fn();
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
+// src/secret.ts
+function readSecret(prompt) {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) {
+    return new Promise((resolve2, reject) => {
+      let data = "";
+      stdin.setEncoding("utf8");
+      stdin.on("data", (c) => data += c);
+      stdin.on("end", () => resolve2(data));
+      stdin.on("error", reject);
+    });
+  }
+  return new Promise((resolve2, reject) => {
+    process.stderr.write(prompt);
+    let value = "";
+    stdin.setRawMode(true);
+    stdin.setEncoding("utf8");
+    stdin.resume();
+    const done = (err) => {
+      stdin.setRawMode(false);
+      stdin.pause();
+      stdin.off("data", onData);
+      process.stderr.write("\n");
+      if (err) reject(err);
+      else resolve2(value);
+    };
+    const onData = (chunk) => {
+      for (const ch of chunk) {
+        if (ch === "\r" || ch === "\n") return done();
+        if (ch === "") return done(new Error("\uC785\uB825\uC774 \uCDE8\uC18C\uB418\uC5C8\uC2B5\uB2C8\uB2E4."));
+        if (ch === "\x7F" || ch === "\b") value = value.slice(0, -1);
+        else if (ch >= " ") value += ch;
+      }
+    };
+    stdin.on("data", onData);
+  });
 }
 
 // src/ffmpeg.ts
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync6, mkdirSync as mkdirSync4, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join7 } from "node:path";
+import { existsSync as existsSync6, mkdirSync as mkdirSync4, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "node:fs";
+import { join as join8 } from "node:path";
 
 // src/generate.ts
-import { existsSync as existsSync4, rmSync } from "node:fs";
-import { join as join5 } from "node:path";
+import { existsSync as existsSync4, rmSync as rmSync2 } from "node:fs";
+import { join as join6 } from "node:path";
+
+// src/generator/types.ts
+var ClipStillRunningError = class extends Error {
+  constructor(operationId) {
+    super(`\uC601\uC0C1 \uC0DD\uC131\uC774 \uC544\uC9C1 \uB05D\uB098\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4 (\uC791\uC5C5 ${operationId}). \uAC19\uC740 \uBA85\uB839\uC744 \uB2E4\uC2DC \uC2E4\uD589\uD558\uBA74 \uC774 \uC791\uC5C5\uC744 \uC774\uC5B4\uC11C \uBC1B\uC544\uC635\uB2C8\uB2E4.`);
+    this.operationId = operationId;
+    this.name = "ClipStillRunningError";
+  }
+  operationId;
+};
 
 // src/meta.ts
-import { readFileSync as readFileSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join4 } from "node:path";
+import { readFileSync as readFileSync3, renameSync as renameSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join5 } from "node:path";
 var META_FILE = "meta.json";
 function initMeta(spec, now) {
   const t2 = now.toISOString();
   return { spec, status: "draft", createdAt: t2, updatedAt: t2, actualCostUsd: 0, clips: [] };
 }
 function readMeta(jobDir) {
-  return JSON.parse(readFileSync2(join4(jobDir, META_FILE), "utf8"));
+  return JSON.parse(readFileSync3(join5(jobDir, META_FILE), "utf8"));
 }
 function writeMeta(jobDir, meta) {
   meta.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
-  const file = join4(jobDir, META_FILE);
-  writeFileSync2(file + ".tmp", JSON.stringify(meta, null, 2) + "\n", "utf8");
+  const file = join5(jobDir, META_FILE);
+  writeFileSync3(file + ".tmp", JSON.stringify(meta, null, 2) + "\n", "utf8");
   renameSync2(file + ".tmp", file);
 }
 
@@ -22861,7 +22974,7 @@ var clipFileName = (index) => `clips/${String(index + 1).padStart(2, "0")}.mp4`;
 async function generateClips(jobDir, gen, opts) {
   const meta = readMeta(jobDir);
   if (DONE_STATES.has(meta.status)) return meta;
-  meta.clips = meta.clips.filter((c) => existsSync4(join5(jobDir, c.file)));
+  meta.clips = meta.clips.filter((c) => existsSync4(join6(jobDir, c.file)));
   const have = new Set(meta.clips.map((c) => c.index));
   const estimate = estimateCost(meta.spec, opts.pricing, opts.capUsd, have.size);
   if (estimate.exceedsCap && !opts.allowOverCap) throw new CostCapError(estimate);
@@ -22873,23 +22986,29 @@ async function generateClips(jobDir, gen, opts) {
   for (let i2 = 0; i2 < meta.spec.scenes.length; i2++) {
     if (have.has(i2)) continue;
     const file = clipFileName(i2);
-    const outFile = join5(jobDir, file);
+    const outFile = join6(jobDir, file);
+    const resumeOperationId = meta.pending?.index === i2 ? meta.pending.operationId : void 0;
     try {
-      const res = await gen.generateClip({
-        prompt: buildClipPrompt(meta.spec, i2),
-        durationSec: CLIP_SECONDS,
-        aspectRatio: "9:16",
-        resolution: "720p",
-        outFile
-      });
+      const res = await gen.generateClip(
+        { prompt: buildClipPrompt(meta.spec, i2), durationSec: CLIP_SECONDS, aspectRatio: "9:16", resolution: "720p", outFile },
+        {
+          resumeOperationId,
+          onStarted: (operationId) => {
+            meta.pending = { index: i2, operationId, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
+            writeMeta(jobDir, meta);
+          }
+        }
+      );
       const rec = { index: i2, file, model: gen.model, operationId: res.operationId, costUsd: costPerClip };
       meta.clips.push(rec);
       meta.clips.sort((a, b) => a.index - b.index);
       meta.actualCostUsd = roundUsd(meta.actualCostUsd + costPerClip);
+      delete meta.pending;
       writeMeta(jobDir, meta);
     } catch (e2) {
-      rmSync(outFile, { force: true });
+      rmSync2(outFile, { force: true });
       const message = e2 instanceof Error ? e2.message : String(e2);
+      if (!(e2 instanceof ClipStillRunningError)) delete meta.pending;
       meta.status = "failed";
       meta.failure = { index: i2, message };
       writeMeta(jobDir, meta);
@@ -22902,8 +23021,8 @@ async function generateClips(jobDir, gen, opts) {
 }
 
 // src/narrate.ts
-import { existsSync as existsSync5, mkdirSync as mkdirSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join6 } from "node:path";
+import { existsSync as existsSync5, mkdirSync as mkdirSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join7 } from "node:path";
 
 // src/wav.ts
 function pcmToWav(pcm, sampleRate = 24e3, channels = 1, bitsPerSample = 16) {
@@ -22959,13 +23078,13 @@ function planTempo(sceneIndex, durationSec) {
 async function synthesizeScenes(jobDir, tts, ttsUsdPerScene = 0) {
   const meta = readMeta(jobDir);
   const scenes = meta.spec.scenes;
-  if (meta.narration && scenes.every((_, i2) => existsSync5(join6(jobDir, sceneWavFile(i2))))) return meta;
-  mkdirSync3(join6(jobDir, "narration"), { recursive: true });
+  if (meta.narration && scenes.every((_, i2) => existsSync5(join7(jobDir, sceneWavFile(i2))))) return meta;
+  mkdirSync3(join7(jobDir, "narration"), { recursive: true });
   const timings = [];
   const errors = [];
   for (let i2 = 0; i2 < scenes.length; i2++) {
     const wav = await tts.synthesize(scenes[i2].narration);
-    writeFileSync3(join6(jobDir, sceneWavFile(i2)), wav);
+    writeFileSync4(join7(jobDir, sceneWavFile(i2)), wav);
     const raw = wavDurationSec(wav);
     try {
       const tempo = planTempo(i2, raw);
@@ -23078,7 +23197,7 @@ async function normalizeClip(jobDir, i2) {
   const src = clipFileName(i2);
   let info;
   try {
-    info = await probe(join7(jobDir, src));
+    info = await probe(join8(jobDir, src));
   } catch (e2) {
     throw new FfmpegError(`${i2 + 1}\uBC88\uC9F8 \uD074\uB9BD\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4 (${src})`, e2 instanceof FfmpegError ? e2.details : String(e2));
   }
@@ -23135,18 +23254,18 @@ function escapeStyle(font) {
 async function assemble(jobDir, opts) {
   const meta = readMeta(jobDir);
   const n = meta.spec.scenes.length;
-  const missing = meta.spec.scenes.map((_, i2) => clipFileName(i2)).filter((f3) => !existsSync6(join7(jobDir, f3)));
+  const missing = meta.spec.scenes.map((_, i2) => clipFileName(i2)).filter((f3) => !existsSync6(join8(jobDir, f3)));
   if (missing.length > 0) throw new PipelineError(`\uD074\uB9BD\uC774 \uC5C6\uC2B5\uB2C8\uB2E4: ${missing.join(", ")}. generate\uB97C \uBA3C\uC800 \uC2E4\uD589\uD558\uC138\uC694.`);
   if (!meta.narration || meta.narration.scenes.length !== n) {
     throw new PipelineError("\uB098\uB808\uC774\uC158\uC774 \uC5C6\uC2B5\uB2C8\uB2E4. narrate\uB97C \uBA3C\uC800 \uC2E4\uD589\uD558\uC138\uC694.");
   }
-  rmSync2(join7(jobDir, "work"), { recursive: true, force: true });
-  mkdirSync4(join7(jobDir, "work"), { recursive: true });
+  rmSync3(join8(jobDir, "work"), { recursive: true, force: true });
+  mkdirSync4(join8(jobDir, "work"), { recursive: true });
   try {
     for (let i2 = 0; i2 < n; i2++) await normalizeClip(jobDir, i2);
     await buildNarrationTrack(jobDir, meta);
-    writeFileSync4(
-      join7(jobDir, "subtitles.srt"),
+    writeFileSync5(
+      join8(jobDir, "subtitles.srt"),
       buildSrt(meta.narration.scenes.map((s2) => ({
         text: meta.spec.scenes[s2.index].narration,
         startSec: s2.index * D + LEAD_IN_SEC,
@@ -23186,7 +23305,7 @@ async function assemble(jobDir, opts) {
     );
     await runFfmpeg(args, jobDir);
   } finally {
-    rmSync2(join7(jobDir, "work"), { recursive: true, force: true });
+    rmSync3(join8(jobDir, "work"), { recursive: true, force: true });
   }
   meta.status = "assembled";
   writeMeta(jobDir, meta);
@@ -23194,7 +23313,7 @@ async function assemble(jobDir, opts) {
 }
 
 // src/generator/gemini-omni.ts
-import { writeFileSync as writeFileSync5 } from "node:fs";
+import { writeFileSync as writeFileSync6 } from "node:fs";
 
 // node_modules/@google/genai/dist/node/index.mjs
 var import_p_retry = __toESM(require_p_retry(), 1);
@@ -50845,31 +50964,40 @@ var GeminiOmniGenerator = class {
   client;
   pollMs;
   timeoutMs;
-  async generateClip(req) {
-    let it = await this.client.interactions.create({
+  async generateClip(req, hooks = {}) {
+    let it = hooks.resumeOperationId ? await this.client.interactions.get(hooks.resumeOperationId) : await this.create(req);
+    if (!hooks.resumeOperationId) hooks.onStarted?.(it.id);
+    return this.waitAndSave(it, req);
+  }
+  create(req) {
+    return this.client.interactions.create({
       model: this.model,
       input: req.prompt,
       response_format: {
         type: "video",
         duration: `${req.durationSec}s`,
         aspect_ratio: req.aspectRatio,
-        resolution: req.resolution
+        resolution: req.resolution,
+        delivery: "inline"
       },
       background: true
     });
+  }
+  async waitAndSave(first, req) {
+    let it = first;
     const id = it.id;
     const deadline = Date.now() + this.timeoutMs;
     while (it.status !== "completed") {
       if (FAILED.has(it.status)) {
         throw new Error(`\uC601\uC0C1 \uC0DD\uC131 ${it.status}: ${it.error?.message ?? "\uC6D0\uC778 \uBBF8\uC0C1"} (interaction ${id})`);
       }
-      if (Date.now() > deadline) throw new Error(`\uC601\uC0C1 \uC0DD\uC131 \uC2DC\uAC04 \uCD08\uACFC (interaction ${id})`);
+      if (Date.now() > deadline) throw new ClipStillRunningError(id);
       await sleep2(this.pollMs);
       it = await this.client.interactions.get(id);
     }
     const data = it.output_video?.data;
     if (!data) throw new Error(`\uC644\uB8CC\uB410\uC9C0\uB9CC \uC601\uC0C1 \uB370\uC774\uD130\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4 (interaction ${id})`);
-    writeFileSync5(req.outFile, Buffer.from(data, "base64"));
+    writeFileSync6(req.outFile, Buffer.from(data, "base64"));
     return { operationId: id };
   }
 };
@@ -50889,7 +51017,7 @@ var GeminiTts = class {
       model: this.model,
       input: text,
       response_format: { type: "audio", mime_type: "audio/wav" },
-      speech_config: [{ voice: this.voice }]
+      generation_config: { speech_config: [{ voice: this.voice }] }
     });
     const data = it.output_audio?.data;
     if (!data) throw new Error(`TTS \uC751\uB2F5\uC5D0 \uC624\uB514\uC624\uAC00 \uC5C6\uC2B5\uB2C8\uB2E4 (status ${it.status ?? "?"})`);
@@ -50905,10 +51033,12 @@ var defaultDeps = {
   stdout: (s2) => process.stdout.write(s2 + "\n"),
   stderr: (s2) => process.stderr.write(s2 + "\n"),
   probeTool,
-  cwd: () => process.cwd()
+  cwd: () => process.cwd(),
+  readSecret
 };
 var USAGE = `\uC0AC\uC6A9\uBC95: pipeline <\uBA85\uB839> [\uC635\uC158]
   doctor                                   \uD658\uACBD \uC810\uAC80 (node, ffmpeg, ffprobe, yutu, \uC124\uC815)
+  config set-key                           Gemini API \uD0A4 \uC785\uB825 (\uD654\uBA74\uC5D0 \uD45C\uC2DC \uC548 \uD568, \uBCC4\uB3C4 \uD130\uBBF8\uB110\uC5D0\uC11C \uC2E4\uD589)
   config set <key> <value>                 \uC124\uC815 \uC800\uC7A5 (\uC608: pricing.videoUsdPerSecond 0.07)
   init --spec <job.json> [--output <dir>]  job spec \uAC80\uC99D \u2192 \uC791\uC5C5 \uD3F4\uB354 \uC0DD\uC131 \u2192 \uC608\uC0C1 \uBE44\uC6A9
   estimate --job <dir>                     \uB0A8\uC740 \uC791\uC5C5 \uAE30\uC900 \uC608\uC0C1 \uBE44\uC6A9
@@ -50918,7 +51048,6 @@ var USAGE = `\uC0AC\uC6A9\uBC95: pipeline <\uBA85\uB839> [\uC635\uC158]
   produce --job <dir> [--allow-over-cap]   narrate \u2192 generate \u2192 assemble (\uB05D\uB09C \uB2E8\uACC4\uB294 \uAC74\uB108\uB700)
   record-upload --job <dir> --video-id <id> --synthetic <true|false>`;
 var CONFIG_KEYS = /* @__PURE__ */ new Set([
-  "geminiApiKey",
   "videoModel",
   "ttsModel",
   "ttsVoice",
@@ -50928,11 +51057,11 @@ var CONFIG_KEYS = /* @__PURE__ */ new Set([
   "pricing.videoUsdPerSecond",
   "pricing.ttsUsdPerScene"
 ]);
-var SECRET_KEYS = /* @__PURE__ */ new Set(["geminiApiKey"]);
+var NUMBER_KEYS = /* @__PURE__ */ new Set(["costCapUsd", "pricing.videoUsdPerSecond", "pricing.ttsUsdPerScene"]);
 function jobDirOf(job, cwd) {
   if (!job) throw new SpecError("--job <\uC791\uC5C5 \uD3F4\uB354>\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.");
   const dir = isAbsolute(job) ? job : resolve(cwd, job);
-  if (!existsSync7(join8(dir, META_FILE))) throw new SpecError(`\uC791\uC5C5 \uD3F4\uB354\uC5D0 ${META_FILE}\uC774 \uC5C6\uC2B5\uB2C8\uB2E4: ${dir}`);
+  if (!existsSync7(join9(dir, META_FILE))) throw new SpecError(`\uC791\uC5C5 \uD3F4\uB354\uC5D0 ${META_FILE}\uC774 \uC5C6\uC2B5\uB2C8\uB2E4: ${dir}`);
   return dir;
 }
 function readSpecFile(file, cwd) {
@@ -50940,7 +51069,7 @@ function readSpecFile(file, cwd) {
   const path2 = isAbsolute(file) ? file : resolve(cwd, file);
   let text;
   try {
-    text = readFileSync3(path2, "utf8").replace(/^﻿/, "");
+    text = readFileSync4(path2, "utf8").replace(/^﻿/, "");
   } catch {
     throw new SpecError(`spec \uD30C\uC77C\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4: ${path2}`);
   }
@@ -50952,7 +51081,7 @@ function readSpecFile(file, cwd) {
 }
 function existingClipCount(jobDir) {
   const m2 = readMeta(jobDir);
-  return m2.clips.filter((c) => existsSync7(join8(jobDir, c.file))).length;
+  return m2.clips.filter((c) => existsSync7(join9(jobDir, c.file))).length;
 }
 async function run2(argv, d) {
   const [cmd, ...rest] = argv;
@@ -50976,10 +51105,23 @@ async function run2(argv, d) {
       return doctor(d.probeTool);
     case "config": {
       const [sub, key, value] = positionals;
+      if (sub === "set-key") {
+        const apiKey = (await d.readSecret("Gemini API \uD0A4 (\uC785\uB825 \uB0B4\uC6A9\uC740 \uD45C\uC2DC\uB418\uC9C0 \uC54A\uC2B5\uB2C8\uB2E4): ")).trim();
+        if (!apiKey) throw new ConfigError("API \uD0A4\uAC00 \uC785\uB825\uB418\uC9C0 \uC54A\uC558\uC2B5\uB2C8\uB2E4.");
+        saveConfig({ geminiApiKey: apiKey });
+        return { ok: true, key: "geminiApiKey" };
+      }
       if (sub !== "set" || !key || value === void 0) throw new SpecError(`config set <key> <value>
 ${USAGE}`);
+      if (key === "geminiApiKey") {
+        throw new ConfigError('API \uD0A4\uB294 \uBA85\uB839 \uAE30\uB85D\uC5D0 \uB0A8\uC9C0 \uC54A\uB3C4\uB85D "config set-key"\uB85C \uC785\uB825\uD558\uC138\uC694 (\uBCC4\uB3C4 \uD130\uBBF8\uB110\uC5D0\uC11C \uC2E4\uD589).');
+      }
       if (!CONFIG_KEYS.has(key)) throw new ConfigError(`\uC54C \uC218 \uC5C6\uB294 \uC124\uC815 \uD0A4: ${key} (\uAC00\uB2A5: ${[...CONFIG_KEYS].join(", ")})`);
-      const parsed = /^-?\d+(\.\d+)?$/.test(value) && !SECRET_KEYS.has(key) ? Number(value) : value;
+      let parsed = value;
+      if (NUMBER_KEYS.has(key)) {
+        parsed = /^\d+(\.\d+)?$/.test(value) ? Number(value) : NaN;
+        if (!(parsed > 0)) throw new ConfigError(`${key}\uB294 0\uBCF4\uB2E4 \uD070 \uC22B\uC790\uC5EC\uC57C \uD569\uB2C8\uB2E4 (\uC18C\uC218\uC810\uC740 . \uC0AC\uC6A9): ${value}`);
+      }
       const patch = {};
       if (key.startsWith("pricing.")) patch.pricing = { [key.slice(8)]: parsed };
       else patch[key] = parsed;
@@ -51004,52 +51146,62 @@ ${USAGE}`);
     }
     case "narrate": {
       const jobDir = jobDirOf(values.job, cwd);
-      const cfg = loadConfig();
-      const m2 = await synthesizeScenes(jobDir, d.makeTts(cfg), cfg.pricing.ttsUsdPerScene);
-      return { status: m2.status, narration: m2.narration };
+      return withJobLock(jobDir, async () => {
+        const cfg = loadConfig();
+        const m2 = await synthesizeScenes(jobDir, d.makeTts(cfg), cfg.pricing.ttsUsdPerScene);
+        return { status: m2.status, narration: m2.narration };
+      });
     }
     case "generate": {
       const jobDir = jobDirOf(values.job, cwd);
-      const cfg = loadConfig();
-      const m2 = await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
-      return { status: m2.status, actualCostUsd: m2.actualCostUsd, clips: m2.clips };
+      return withJobLock(jobDir, async () => {
+        const cfg = loadConfig();
+        const m2 = await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
+        return { status: m2.status, actualCostUsd: m2.actualCostUsd, clips: m2.clips };
+      });
     }
     case "assemble": {
       const jobDir = jobDirOf(values.job, cwd);
-      const cfg = loadConfig();
-      const m2 = await assemble(jobDir, { font: cfg.subtitleFont });
-      return { status: m2.status, video: join8(jobDir, "video.mp4") };
+      return withJobLock(jobDir, async () => {
+        const cfg = loadConfig();
+        const m2 = await assemble(jobDir, { font: cfg.subtitleFont });
+        return { status: m2.status, video: join9(jobDir, "video.mp4") };
+      });
     }
     case "produce": {
       const jobDir = jobDirOf(values.job, cwd);
-      const cfg = loadConfig();
-      let m2 = readMeta(jobDir);
-      if (m2.status !== "assembled" && m2.status !== "uploaded") {
-        const est = estimateCost(m2.spec, cfg.pricing, cfg.costCapUsd, existingClipCount(jobDir));
-        if (est.exceedsCap && !allowOverCap) throw new CostCapError(est);
-        await synthesizeScenes(jobDir, d.makeTts(cfg), cfg.pricing.ttsUsdPerScene);
-        await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
-        m2 = await assemble(jobDir, { font: cfg.subtitleFont });
-      }
-      return { status: m2.status, video: join8(jobDir, "video.mp4"), actualCostUsd: m2.actualCostUsd };
+      return withJobLock(jobDir, async () => {
+        const cfg = loadConfig();
+        let m2 = readMeta(jobDir);
+        if (m2.status !== "assembled" && m2.status !== "uploaded") {
+          const est = estimateCost(m2.spec, cfg.pricing, cfg.costCapUsd, existingClipCount(jobDir));
+          if (est.exceedsCap && !allowOverCap) throw new CostCapError(est);
+          await synthesizeScenes(jobDir, d.makeTts(cfg), cfg.pricing.ttsUsdPerScene);
+          await generateClips(jobDir, d.makeGenerator(cfg), { pricing: cfg.pricing, capUsd: cfg.costCapUsd, allowOverCap });
+          m2 = await assemble(jobDir, { font: cfg.subtitleFont });
+        }
+        return { status: m2.status, video: join9(jobDir, "video.mp4"), actualCostUsd: m2.actualCostUsd };
+      });
     }
     case "record-upload": {
       const jobDir = jobDirOf(values.job, cwd);
-      const videoId = values["video-id"];
-      if (!videoId || !/^[\w-]+$/.test(videoId)) throw new SpecError("--video-id <\uC601\uC0C1 ID>\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.");
-      if (values.synthetic !== "true" && values.synthetic !== "false") throw new SpecError("--synthetic true|false\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.");
-      const m2 = readMeta(jobDir);
-      const url = `https://youtube.com/shorts/${videoId}`;
-      m2.youtube = {
-        videoId,
-        url,
-        privacy: "private",
-        containsSyntheticMedia: values.synthetic === "true",
-        uploadedAt: d.now().toISOString()
-      };
-      m2.status = "uploaded";
-      writeMeta(jobDir, m2);
-      return { url, videoId };
+      return withJobLock(jobDir, async () => {
+        const videoId = values["video-id"];
+        if (!videoId || !/^[\w-]+$/.test(videoId)) throw new SpecError("--video-id <\uC601\uC0C1 ID>\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.");
+        if (values.synthetic !== "true" && values.synthetic !== "false") throw new SpecError("--synthetic true|false\uAC00 \uD544\uC694\uD569\uB2C8\uB2E4.");
+        const m2 = readMeta(jobDir);
+        const url = `https://youtube.com/shorts/${videoId}`;
+        m2.youtube = {
+          videoId,
+          url,
+          privacy: "private",
+          containsSyntheticMedia: values.synthetic === "true",
+          uploadedAt: d.now().toISOString()
+        };
+        m2.status = "uploaded";
+        writeMeta(jobDir, m2);
+        return { url, videoId };
+      });
     }
     default:
       throw new SpecError(cmd ? `\uC54C \uC218 \uC5C6\uB294 \uBA85\uB839: ${cmd}
