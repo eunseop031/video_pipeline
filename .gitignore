@@ -1,0 +1,27 @@
+# 개인용 문서 (배포판 제외)
+docs/private/
+
+# 생성 결과물
+output/
+
+# 비밀 정보
+.env
+.env.*
+!.env.example
+*.pem
+client_secret*.json
+token*.json
+credentials*.json
+
+# Node
+node_modules/
+npm-debug.log*
+
+# OS / 에디터
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Claude Code 로컬 설정
+.claude/settings.local.json
