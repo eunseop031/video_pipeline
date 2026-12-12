@@ -91,3 +91,13 @@ test('각 요청 프롬프트는 buildClipPrompt 결과와 같다', async () => 
   await generateClips(dir, fake, opts);
   expect(fake.calls.map((c) => c.prompt)).toEqual(spec.scenes.map((_, i) => buildClipPrompt(spec, i)));
 });
+
+test('narrated 상태(나레이션 먼저 만든 경우)에서도 클립을 생성한다', async () => {
+  const dir = makeJob();
+  const { writeMeta } = await import('../src/meta.js');
+  const m0 = readMeta(dir); m0.status = 'narrated'; writeMeta(dir, m0);
+  const fake = new FakeGenerator();
+  const m = await generateClips(dir, fake, opts);
+  expect(fake.calls).toHaveLength(4);
+  expect(m.status).toBe('generated');
+});

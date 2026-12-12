@@ -61,3 +61,18 @@ export function makeJob(spec = validSpec(), rootPrefix = 'vp-run-'): string {
   writeMeta(dir, initMeta(spec, new Date()));
   return dir;
 }
+
+import type { TtsEngine } from '../../src/tts/types.js';
+import { pcmToWav } from '../../src/wav.js';
+
+/** 글자 하나당 secPerChar초 무음 WAV를 돌려주는 가짜 TTS */
+export class FakeTts implements TtsEngine {
+  readonly model = 'fake-tts';
+  calls: { text: string; voice: string }[] = [];
+  constructor(readonly voice = 'Kore', private secPerChar = 0.15) {}
+  async synthesize(text: string): Promise<Buffer> {
+    this.calls.push({ text, voice: this.voice });
+    const samples = Math.round([...text].length * this.secPerChar * 24000);
+    return pcmToWav(Buffer.alloc(samples * 2));
+  }
+}

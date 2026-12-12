@@ -13,7 +13,7 @@ export interface GenerateOptions {
   allowOverCap?: boolean;
 }
 
-const DONE_STATES = new Set(['generated', 'narrated', 'assembled', 'uploaded']);
+const DONE_STATES = new Set(['generated', 'assembled', 'uploaded']);
 
 export const clipFileName = (index: number): string => `clips/${String(index + 1).padStart(2, '0')}.mp4`;
 
