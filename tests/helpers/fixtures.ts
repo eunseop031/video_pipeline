@@ -76,3 +76,19 @@ export class FakeTts implements TtsEngine {
     return pcmToWav(Buffer.alloc(samples * 2));
   }
 }
+
+import { execFileSync } from 'node:child_process';
+
+export interface TestClipOptions { width?: number; height?: number; durationSec?: number; withAudio?: boolean }
+
+/** ffmpeg lavfi로 테스트용 클립을 만든다 (testsrc2 영상 + 선택적 사인파 오디오) */
+export function makeTestClip(file: string, o: TestClipOptions = {}): void {
+  const { width = 360, height = 640, durationSec = 15, withAudio = true } = o;
+  const args = ['-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', `testsrc2=size=${width}x${height}:rate=24:duration=${durationSec}`];
+  if (withAudio) args.push('-f', 'lavfi', '-i', `sine=frequency=440:sample_rate=44100:duration=${durationSec}`);
+  args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p');
+  if (withAudio) args.push('-c:a', 'aac');
+  args.push(file);
+  execFileSync('ffmpeg', args);
+}

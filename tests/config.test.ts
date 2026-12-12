@@ -69,3 +69,10 @@ test('설정 파일이 깨진 JSON이면 ConfigError', async () => {
   writeFileSync(join(dir, 'config.json'), '{not json');
   expect(() => loadConfig(dir)).toThrow(ConfigError);
 });
+
+test('자막 폰트 기본값은 OS별 한글 폰트', async () => {
+  const { defaultSubtitleFont } = await import('../src/config.js');
+  expect(defaultSubtitleFont('win32')).toBe('Malgun Gothic');
+  expect(defaultSubtitleFont('darwin')).toBe('Apple SD Gothic Neo');
+  expect(defaultSubtitleFont('linux')).toBe('Noto Sans CJK KR');
+});

@@ -19,13 +19,19 @@ export interface PipelineConfig {
   outputDir: string;
 }
 
+export function defaultSubtitleFont(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return 'Malgun Gothic';
+  if (platform === 'darwin') return 'Apple SD Gothic Neo';
+  return 'Noto Sans CJK KR';
+}
+
 export const DEFAULT_CONFIG: Omit<PipelineConfig, 'geminiApiKey'> = {
   videoModel: 'gemini-omni-1.2-flash',
   ttsModel: 'gemini-3.8-flash-tts',
   ttsVoice: 'Kore',
   pricing: { videoUsdPerSecond: 0.07, ttsUsdPerScene: 0.01 },
   costCapUsd: 10,
-  subtitleFont: 'Malgun Gothic',
+  subtitleFont: defaultSubtitleFont(),
   outputDir: 'output',
 };
 
