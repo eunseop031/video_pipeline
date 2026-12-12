@@ -1,0 +1,11 @@
+{
+  "name": "video-pipeline",
+  "owner": { "name": "eunseop031" },
+  "plugins": [
+    {
+      "name": "video-pipeline",
+      "source": "./",
+      "description": "호기심 쇼츠 자동 생성 파이프라인 (/make-video, /video-setup)"
+    }
+  ]
+}
