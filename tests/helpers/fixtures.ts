@@ -29,3 +29,35 @@ export function validSpec(overrides: Partial<JobSpec> = {}): JobSpec {
     ...overrides,
   };
 }
+
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ClipRequest, ClipResult, VideoGenerator } from '../../src/generator/types.js';
+import { createJobDir } from '../../src/job.js';
+import { initMeta, writeMeta } from '../../src/meta.js';
+
+export class FakeGenerator implements VideoGenerator {
+  readonly model = 'fake-video';
+  calls: ClipRequest[] = [];
+  constructor(private failAt?: number, private writeClip?: (req: ClipRequest, index: number) => Promise<void> | void) {}
+  async generateClip(req: ClipRequest): Promise<ClipResult> {
+    const index = this.calls.length;
+    this.calls.push(req);
+    if (this.failAt === index) {
+      writeFileSync(req.outFile, 'partial');
+      throw new Error('safety filter blocked');
+    }
+    if (this.writeClip) await this.writeClip(req, index);
+    else writeFileSync(req.outFile, 'fake mp4');
+    return { operationId: `op-${index}` };
+  }
+}
+
+/** 임시 output 루트 아래 draft 상태 작업 폴더를 만든다 */
+export function makeJob(spec = validSpec(), rootPrefix = 'vp-run-'): string {
+  const root = mkdtempSync(join(tmpdir(), rootPrefix));
+  const dir = createJobDir(spec, root, new Date(2026, 11, 12, 14, 30));
+  writeMeta(dir, initMeta(spec, new Date()));
+  return dir;
+}
