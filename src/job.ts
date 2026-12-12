@@ -66,7 +66,7 @@ export const QUESTION_ENDING = /[?？]\s*$/;
 
 export const NO_TEXT_CLAUSE =
   'No text, letters, captions, subtitles, logos or watermarks anywhere in the frame.';
-export const NO_VOICE_CLAUSE = 'No speech or voices; ambient sound only.';
+export const NO_VOICE_CLAUSE = 'No dialogue, no speech, no voices, no music with lyrics; ambient sound only.';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;

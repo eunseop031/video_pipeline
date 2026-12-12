@@ -21,7 +21,7 @@ export interface PipelineConfig {
 
 export const DEFAULT_CONFIG: Omit<PipelineConfig, 'geminiApiKey'> = {
   videoModel: 'gemini-omni-1.2-flash',
-  ttsModel: 'gemini-2.5-flash-preview-tts',
+  ttsModel: 'gemini-3.8-flash-tts',
   ttsVoice: 'Kore',
   pricing: { videoUsdPerSecond: 0.07, ttsUsdPerScene: 0.01 },
   costCapUsd: 10,
