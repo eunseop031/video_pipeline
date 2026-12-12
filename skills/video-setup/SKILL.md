@@ -1,0 +1,100 @@
+---
+name: video-setup
+description: 쇼츠 파이프라인(/make-video)을 처음 쓰기 전 환경을 설정한다 — Node·ffmpeg·yutu 설치 확인, Gemini API 키 저장, YouTube OAuth 연결, 테스트 업로드. "/video-setup", "영상 파이프라인 설정" 요청 시나 /make-video의 doctor 점검이 실패했을 때 사용.
+---
+
+# /video-setup — 설정 마법사
+
+각 단계 전에 `node "$PIPELINE" doctor`로 상태를 확인하고 **이미 된 단계는 건너뛴다.**
+CLI 경로: `PIPELINE="${CLAUDE_PLUGIN_ROOT}/dist/pipeline.js"`
+(`CLAUDE_PLUGIN_ROOT`가 비어 있으면 이 스킬 폴더 기준 `../../dist/pipeline.js`)
+
+`doctor` 출력 필드는 다음과 같다.
+- `nodeOk`, `node`
+- `ffmpeg`, `ffprobe`, `yutu`: 버전 문자열, 없으면 `null`
+- `config.exists`, `config.hasApiKey`, `config.dir`
+- `youtube.clientSecret`, `youtube.token`, `youtube.dir` (yutu 자격증명 폴더)
+
+처음에 남은 단계를 목록으로 보여주고 시작한다.
+
+## 1. Node.js (≥ 20)
+
+`nodeOk`가 false면 https://nodejs.org 에서 LTS 설치를 안내하고 멈춘다(이 CLI 자체가 Node로 돈다).
+
+## 2. ffmpeg / ffprobe
+
+둘 중 하나라도 `null`이면 OS에 맞게 안내한다.
+- Windows: `winget install Gyan.FFmpeg` → 새 터미널을 열어야 PATH가 적용된다
+- macOS: `brew install ffmpeg`
+- Linux: 배포판 패키지 관리자 (`sudo apt install ffmpeg` 등)
+
+설치 후 다시 `doctor`로 확인한다.
+
+## 3. yutu (YouTube CLI + MCP 서버)
+
+`yutu`가 `null`이면 안내한다.
+- Windows: `winget install eat-pray-ai.yutu`
+- macOS: `brew install yutu`
+- 그 외: `go install github.com/eat-pray-ai/yutu@latest` 또는 `npm i -g @eat-pray-ai/yutu`
+
+설치 후 **Claude Code를 다시 시작**해야 플러그인의 yutu MCP 서버가 연결된다고 알린다.
+
+## 4. Gemini API 키
+
+`config.hasApiKey`가 false면:
+1. https://aistudio.google.com/apikey 에서 키를 만들라고 안내한다. 영상 생성은 유료 등급이 필요하므로 결제 설정도 해야 한다고 알린다.
+2. **키를 대화에 붙여넣지 말라고 먼저 말한다.** 사용자가 프롬프트에 직접 아래 명령을 입력하게 한다(`!`로 시작하면 이 세션에서 바로 실행된다).
+   ```
+   ! node "<PIPELINE 실제 경로>" config set geminiApiKey <발급받은 키>
+   ```
+   `<PIPELINE 실제 경로>`는 확인한 절대 경로로 채워서 보여준다.
+3. Claude가 키를 받아 대신 입력하지 않는다. 사용자가 실수로 키를 붙여넣었다면 키를 다시 말하지 말고, 바로 위 명령으로 저장한 뒤 노출된 키는 폐기하고 새로 발급하라고 권한다.
+4. `doctor`로 `hasApiKey: true`를 확인한다(키 값은 출력되지 않는다).
+
+## 5. Google Cloud: YouTube Data API + OAuth 클라이언트
+
+`youtube.clientSecret`이 false면 화면별로 안내한다. 각자 자기 Google Cloud 프로젝트를 쓴다(공용 심사 불필요, 비용 각자 부담).
+1. https://console.cloud.google.com/projectcreate → 프로젝트 만들기 (예: `my-shorts`)
+2. **API 및 서비스 → 라이브러리** → "YouTube Data API v3" 검색 → **사용**
+3. **API 및 서비스 → OAuth 동의 화면**(Google Auth Platform) → 대상 **외부** → 앱 이름·이메일 입력 → **테스트 사용자**에 업로드할 YouTube 계정 이메일 추가
+4. **클라이언트 → 클라이언트 만들기** → 유형 **데스크톱 앱** → 만들기 → **JSON 다운로드**
+5. 받은 파일을 `doctor`의 `youtube.dir` 폴더에 `client_secret.json` 이름으로 저장 (기본 `~/.config/yutu/`, Windows는 `%USERPROFILE%\.config\yutu\`)
+
+참고: 심사(audit)를 받지 않은 프로젝트에서 API로 올린 영상은 비공개로 고정된다. 이 파이프라인은 원래 비공개로 올리므로 문제없다.
+
+## 6. YouTube 로그인 (브라우저 OAuth)
+
+`youtube.token`이 true면 건너뛴다.
+
+사용자가 직접 실행하게 한다.
+```
+! yutu auth --credential ~/.config/yutu/client_secret.json
+```
+브라우저에서 테스트 사용자로 추가한 계정으로 로그인하고 권한을 허용한다. 토큰은 `~/.config/yutu/youtube.token.json`에 저장된다.
+"확인되지 않은 앱" 경고가 나오면 **고급 → (앱 이름)(으)로 이동**을 누르면 된다(본인 프로젝트이므로 안전).
+
+## 7. 테스트 업로드 (영상 생성 비용 없음)
+
+1. ffmpeg로 5초짜리 더미 영상을 만든다.
+   ```
+   ffmpeg -y -f lavfi -i testsrc2=size=720x1280:rate=30:duration=5 -f lavfi -i anullsrc=r=48000:cl=stereo -t 5 -c:v libx264 -pix_fmt yuv420p -c:a aac <임시폴더>/setup-test.mp4
+   ```
+2. yutu MCP `video-insert`로 업로드한다.
+   - `file`: 위 파일 절대 경로
+   - `title`: `"video-pipeline 설정 테스트"`
+   - `tags`: `["test"]`
+   - `category_id`: `"28"`
+   - `privacy`: `"private"`
+   - `contains_synthetic_media`: `true`
+3. 영상 ID를 받으면 성공이다. 사용자에게 알리고 yutu MCP `video-delete`(`ids: [영상 ID]`)로 바로 삭제한다. 삭제 전에 "테스트 영상을 지운다"고 한 줄 알린다.
+4. 실패하면 메시지별로 대응한다.
+   - 401/403: 6단계 다시. 테스트 사용자 등록을 확인한다.
+   - `quotaExceeded`: 하루 할당량을 다 쓴 상태이므로 내일 다시 시도한다.
+   - API not enabled: 5-2단계를 확인한다.
+
+## 8. 마무리
+
+`doctor`의 `ok: true`를 확인하고 다음을 알린다.
+- 이제 `/make-video` 또는 `/make-video <주제>`로 시작하면 된다.
+- 비용: 60초 영상 약 $4.2 (설정값 `pricing.videoUsdPerSecond` 0.07 기준). 1개당 상한은 $10이다. 바꾸려면 `config set costCapUsd <금액>`을 쓴다.
+- YouTube 업로드 할당량: 하루 약 6개.

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { configDir, loadConfig } from './config.js';
 
@@ -11,6 +12,12 @@ export interface DoctorReport {
   ffprobe: string | null;
   yutu: string | null;
   config: { dir: string; exists: boolean; hasApiKey: boolean };
+  youtube: { dir: string; clientSecret: boolean; token: boolean };
+}
+
+/** yutu 기본 자격증명 폴더 (~/.config/yutu). 테스트용으로 VIDEO_PIPELINE_YUTU_DIR로 바꿀 수 있다 */
+export function yutuDir(): string {
+  return process.env.VIDEO_PIPELINE_YUTU_DIR || join(homedir(), '.config', 'yutu');
 }
 
 /** 명령을 실행해 첫 줄을 돌려준다. 실행 파일이 없으면 null */
@@ -46,5 +53,10 @@ export async function doctor(probe: (cmd: string) => Promise<string | null> = pr
     ffprobe,
     yutu,
     config: { dir, exists, hasApiKey },
+    youtube: {
+      dir: yutuDir(),
+      clientSecret: existsSync(join(yutuDir(), 'client_secret.json')),
+      token: existsSync(join(yutuDir(), 'youtube.token.json')),
+    },
   };
 }

@@ -174,3 +174,13 @@ test('알 수 없는 명령 → 2, 사용법 출력', async () => {
 test('--job 폴더에 meta.json이 없으면 2', async () => {
   expect(await main(['estimate', '--job', work], deps())).toBe(2);
 });
+
+test('doctor는 yutu 자격증명·토큰 파일 유무를 알려준다 (YUTU_HOME_DIR 기준)', async () => {
+  const { mkdirSync } = await import('node:fs');
+  const ydir = join(home, 'yutu');
+  mkdirSync(ydir);
+  writeFileSync(join(ydir, 'client_secret.json'), '{}');
+  process.env.VIDEO_PIPELINE_YUTU_DIR = ydir;
+  expect(await main(['doctor'], deps())).toBe(0);
+  expect(lastOut().youtube).toEqual({ dir: ydir, clientSecret: true, token: false });
+});

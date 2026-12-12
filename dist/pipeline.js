@@ -22784,7 +22784,11 @@ function estimateCost(spec, pricing, capUsd, existingClips = 0) {
 // src/doctor.ts
 import { spawn } from "node:child_process";
 import { existsSync as existsSync3 } from "node:fs";
+import { homedir as homedir2 } from "node:os";
 import { join as join3 } from "node:path";
+function yutuDir() {
+  return process.env.VIDEO_PIPELINE_YUTU_DIR || join3(homedir2(), ".config", "yutu");
+}
 function probeTool(cmd) {
   const args = cmd === "yutu" ? ["version"] : ["-version"];
   return new Promise((resolve2) => {
@@ -22815,7 +22819,12 @@ async function doctor(probe2 = probeTool) {
     ffmpeg,
     ffprobe,
     yutu,
-    config: { dir, exists, hasApiKey }
+    config: { dir, exists, hasApiKey },
+    youtube: {
+      dir: yutuDir(),
+      clientSecret: existsSync3(join3(yutuDir(), "client_secret.json")),
+      token: existsSync3(join3(yutuDir(), "youtube.token.json"))
+    }
   };
 }
 
