@@ -1,0 +1,8 @@
+{
+  "name": "video-pipeline",
+  "version": "0.1.0",
+  "description": "호기심 주제로 15~60초 세로 쇼츠를 AI(Gemini Omni)로 생성하고 YouTube에 비공개 업로드하는 파이프라인",
+  "author": { "name": "eunseop031" },
+  "license": "MIT",
+  "keywords": ["youtube", "shorts", "video", "gemini", "tts"]
+}
