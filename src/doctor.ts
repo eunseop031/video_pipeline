@@ -24,12 +24,20 @@ export function yutuDir(): string {
 export function probeTool(cmd: string): Promise<string | null> {
   const args = cmd === 'yutu' ? ['version'] : ['-version'];
   return new Promise((resolve) => {
-    const p = spawn(cmd, args, { windowsHide: true });
+    // Windows에서 npm 등이 설치한 .cmd 심(shim)은 셸 없이 spawn하면 찾지 못한다
+    // (인자는 고정값이라 한 문자열로 넘겨도 안전하고, 배열+shell의 DEP0190 경고도 피한다)
+    const p =
+      process.platform === 'win32'
+        ? spawn(`${cmd} ${args.join(' ')}`, { windowsHide: true, shell: true })
+        : spawn(cmd, args, { windowsHide: true });
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (out += d));
     p.on('error', () => resolve(null));
-    p.on('close', () => resolve(out.trim().split(/\r?\n/)[0] || `${cmd} (버전 미확인)`));
+    // 셸을 거치면 명령이 없을 때 error 대신 0이 아닌 종료 코드가 온다
+    p.on('close', (code) =>
+      resolve(code === 0 ? out.trim().split(/\r?\n/)[0] || `${cmd} (버전 미확인)` : null),
+    );
   });
 }
 

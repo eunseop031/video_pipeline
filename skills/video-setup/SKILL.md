@@ -66,11 +66,13 @@ CLI 경로: 처음에 이 스킬 폴더 기준 `../../dist/pipeline.js`의 **절
 
 `youtube.token`이 true면 건너뛴다.
 
-사용자가 직접 실행하게 한다.
+사용자가 직접 실행하게 한다. `<dir>`은 `doctor`의 `youtube.dir`을 슬래시(`/`)로 바꿔 채운다(예: `C:/Users/me/.config/yutu`).
 ```
-! yutu auth --credential ~/.config/yutu/client_secret.json
+! cd <dir>; yutu auth -c client_secret.json -t youtube.token.json
 ```
-브라우저에서 테스트 사용자로 추가한 계정으로 로그인하고 권한을 허용한다. 토큰은 `~/.config/yutu/youtube.token.json`에 저장된다.
+yutu는 파일 접근을 현재 폴더(`YUTU_ROOT`) 안으로 제한하므로 **자격증명 폴더 안에서** 실행해야 한다. `~`나 다른 폴더 기준 경로를 주면 `illegal base64 data` 오류가 난다. `-t`를 빼면 토큰이 현재 폴더에 저장되니 꼭 넣는다. `;`는 bash·PowerShell 양쪽에서 동작한다.
+브라우저에서 테스트 사용자로 추가한 계정으로 로그인하고 권한을 허용한다. "액세스 차단됨: 인증 절차를 완료하지 않음"이 나오면 그 계정이 OAuth 대상 화면의 **테스트 사용자**에 없는 것이다(5-3단계).
+플러그인의 yutu MCP 서버는 `scripts/yutu-mcp.mjs` 래퍼가 `YUTU_ROOT`=홈, 자격증명=이 폴더의 절대 경로로 띄운다. 업로드할 영상 파일은 홈 폴더 아래에 있어야 한다.
 "확인되지 않은 앱" 경고가 나오면 **고급 → (앱 이름)(으)로 이동**을 누르면 된다(본인 프로젝트이므로 안전).
 
 ## 7. 테스트 업로드 (영상 생성 비용 없음)
